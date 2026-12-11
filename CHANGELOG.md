@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to JSON Glass are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## 0.1.0 - 2026-12-11
+
+First release.
+
+### Added
+
+- Vault-based workspace: file explorer, tabs, command palette, quick file switcher, vault
+  search, status bar, settings, dark and light themes.
+- JSON editor with syntax highlighting, bracket pairing, automatic indentation, and source,
+  tree and split views.
+- Lossless formatting: pretty print (2 spaces, 4 spaces or tabs), minify, sort keys, optional
+  format on save.
+- Syntax checking with located, plain-language errors.
+- JSON Schema validation (drafts 4, 6, 7, 2019-09, 2020-12) through a declared `$schema`, a
+  per-vault association or the meta-schema, with violations located in the source.
+- JSON-LD 1.1 validation by expansion, reporting invalid contexts and undefined properties.
+  Bundled contexts for schema.org, ActivityStreams 2.0 and Verifiable Credentials v1 and v2.
+- Fully offline operation; file access confined to the opened vault.
+
+### Known limits
+
+- Remote schemas and contexts are not downloaded; map them to vault files instead.
+- The tree view is read-only.
+- Files changed by other programs are picked up on reload, not automatically.
+- Installers are unsigned.
