@@ -14,7 +14,10 @@ test('ranks word starts and consecutive runs above scattered matches', () => {
 });
 
 test('an empty query keeps the given order and respects the limit', () => {
-  assert.deepEqual(fuzzyFilter(' ', ['b', 'a', 'c'], (s) => s, 2).map((m) => m.item), ['b', 'a']);
+  assert.deepEqual(
+    fuzzyFilter(' ', ['b', 'a', 'c'], (s) => s, 2).map((m) => m.item),
+    ['b', 'a'],
+  );
 });
 
 test('spaces in the query are ignored', () => {

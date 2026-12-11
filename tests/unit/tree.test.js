@@ -8,9 +8,16 @@ const TEXT = '{\n  "name": "Ada",\n  "tags": ["x", {"deep": null}],\n  "a/b": 1,
 test('builds nodes with types, pointers and offsets', () => {
   const root = buildTree(TEXT);
   assert.equal(root.type, 'object');
-  assert.deepEqual(root.children.map((c) => [c.key, c.type, c.pointer]), [
-    ['name', 'string', '/name'], ['tags', 'array', '/tags'], ['a/b', 'number', '/a~1b'], ['n', 'number', '/n'], ['n', 'number', '/n'],
-  ]);
+  assert.deepEqual(
+    root.children.map((c) => [c.key, c.type, c.pointer]),
+    [
+      ['name', 'string', '/name'],
+      ['tags', 'array', '/tags'],
+      ['a/b', 'number', '/a~1b'],
+      ['n', 'number', '/n'],
+      ['n', 'number', '/n'],
+    ],
+  );
   const tags = root.children[1];
   assert.equal(TEXT.slice(tags.start, tags.end), '["x", {"deep": null}]');
   assert.equal(TEXT.slice(tags.keyStart, tags.keyStart + 6), '"tags"');
@@ -37,7 +44,10 @@ test('resolves pointers; the last duplicate key wins', () => {
 
 test('recovers what it can from malformed documents', () => {
   const root = buildTree('{"a": 1, "b": [1, 2,, oops], "c": {"d": ');
-  assert.deepEqual(root.children.map((c) => c.key), ['a', 'b', 'c']);
+  assert.deepEqual(
+    root.children.map((c) => c.key),
+    ['a', 'b', 'c'],
+  );
   assert.equal(root.children[1].children.length, 2);
   assert.equal(root.children[2].children.length, 0);
 });
