@@ -8,6 +8,7 @@ All notable changes to JSON Glass are recorded here. The format follows
 
 ### Added
 
+- A release workflow builds Linux, Windows and macOS installers into a draft GitHub release.
 - `npm run build:windows` cross-builds the Windows installer from Linux.
 
 ### Changed
