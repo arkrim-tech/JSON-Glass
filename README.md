@@ -109,7 +109,7 @@ npm ci
 
 ### Run and build
 
-Run the app in development mode:
+Run the app in development mode (after `npm ci`, which installs the `tauri` command):
 
 ```bash
 npm run dev
