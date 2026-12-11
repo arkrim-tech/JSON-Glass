@@ -109,13 +109,30 @@ npm ci
 
 ### Run and build
 
-Run the app in development mode (after `npm ci`, which installs the `tauri` command):
+Install the development tools once per clone. This step provides the `tauri` command that the
+other scripts use:
+
+```bash
+npm ci
+```
+
+Run the app in development mode:
 
 ```bash
 npm run dev
 ```
 
-In the app, choose _Open folder as vault_ and pick `examples/sample-vault` to try it.
+The first start compiles the Rust side and takes a few minutes; later starts are quick. In the
+app, choose _Open folder as vault_ and pick `examples/sample-vault` to try it.
+
+#### If it does not start
+
+| Message                                   | Cause and fix                                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `sh: tauri: command not found`            | The development tools are not installed in this clone. Run `npm ci`, then `npm run dev` again.                     |
+| `cargo: command not found` or `rustup`... | Rust is not installed. Install it from <https://rustup.rs/> and open a new terminal.                               |
+| A compiler or linker error on macOS       | The Xcode command line tools are missing. Run `xcode-select --install`.                                            |
+| A missing `webkit2gtk` or `gtk` package   | The Linux system packages are missing. Run `bash scripts/setup-dev-environment.sh` or see the Tauri prerequisites. |
 
 Build the release binary and the installers for the current platform (written to
 `target/release/bundle/`):
