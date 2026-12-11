@@ -80,7 +80,7 @@ jobs:
             args: ''
             bundles: target/release/bundle
           - name: macOS universal
-            os: macos-14
+            os: macos-latest
             args: '--target universal-apple-darwin'
             bundles: target/universal-apple-darwin/release/bundle
     steps:
