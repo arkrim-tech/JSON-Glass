@@ -1,0 +1,31 @@
+{
+  "name": "json-glass",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Development tooling for JSON Glass. The application UI in ui/ is plain JavaScript with no runtime dependencies and no build step.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:unit": "node --test --experimental-test-coverage \"tests/unit/*.test.js\"",
+    "test:ui": "playwright test --trace off",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test": "npm run test:unit && npm run test:ui"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.63.0",
+    "@tauri-apps/cli": "^2.13.0",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2"
+  }
+}

@@ -1,0 +1,172 @@
+/* The source editor: a text area over aligned highlight and underline layers. */
+
+.editor {
+  --editor-font-size: 14px;
+  --editor-line-height: 22px;
+  --editor-tab-size: 2;
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  font: var(--editor-font-size) / var(--editor-line-height) var(--font-mono);
+}
+
+.editor-gutter {
+  position: relative;
+  min-width: 3.2em;
+  overflow: hidden;
+  color: var(--text-faint);
+  flex: none;
+  text-align: right;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.editor-numbers {
+  margin: 0;
+  padding: 8px 10px 8px 0;
+  font: inherit;
+}
+
+.editor-dots {
+  position: absolute;
+  inset: 0 auto auto 5px;
+}
+
+.editor-dot {
+  position: absolute;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  margin-top: calc(var(--editor-line-height) / 2 - 3.5px);
+  border-radius: 50%;
+}
+
+.editor-dot.error {
+  background: var(--error);
+}
+
+.editor-dot.warning {
+  background: var(--warning);
+}
+
+.editor-dot.info {
+  background: var(--info);
+}
+
+.editor-scroll {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.editor-active-line {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--editor-line-height);
+  background: var(--active-line);
+  pointer-events: none;
+}
+
+.editor-layer,
+.editor-input {
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  font: inherit;
+  letter-spacing: 0;
+  tab-size: var(--editor-tab-size);
+  white-space: pre;
+}
+
+.editor-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 100%;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.editor-marks {
+  color: transparent;
+}
+
+.editor-input {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+  outline: none;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.editor-input::selection {
+  background: var(--selection);
+  color: transparent;
+}
+
+.editor-plain .editor-input {
+  color: var(--text);
+}
+
+.editor-plain .editor-input::selection {
+  color: var(--text);
+}
+
+.tok-key {
+  color: var(--tok-key);
+}
+
+.tok-string {
+  color: var(--tok-string);
+}
+
+.tok-number {
+  color: var(--tok-number);
+}
+
+.tok-literal {
+  color: var(--tok-literal);
+}
+
+.tok-brace,
+.tok-bracket,
+.tok-colon,
+.tok-comma {
+  color: var(--tok-punct);
+}
+
+.tok-invalid {
+  color: var(--tok-invalid);
+}
+
+.mark {
+  text-decoration: underline wavy;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+
+.mark.error {
+  text-decoration-color: var(--error);
+}
+
+.mark.warning {
+  text-decoration-color: var(--warning);
+}
+
+.mark.info {
+  text-decoration-color: var(--info);
+}
