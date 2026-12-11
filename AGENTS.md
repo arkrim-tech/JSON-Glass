@@ -1,0 +1,37 @@
+# Contributing to JSON Glass
+
+These rules apply to people and to AI agents.
+
+## Workflow
+
+- **One branch per change**, named `<type>/<slug>` with a Conventional Commits type
+  (`feat/tree-editing`, `fix/tab-order`). Do not commit to `main` directly; merge with
+  `--no-ff` once the gate passes.
+- **Conventional Commits** for every commit message.
+- **Semantic Versioning 2.0.0** for releases. The version lives in the workspace
+  [`Cargo.toml`](./Cargo.toml), [`package.json`](./package.json) and
+  [`src-tauri/tauri.conf.json`](./src-tauri/tauri.conf.json); change all three together and add
+  a [CHANGELOG.md](./CHANGELOG.md) entry.
+- **The quality gate is local.** [`scripts/pre-commit.sh`](./scripts/pre-commit.sh) runs as the
+  pre-commit hook. Run `npm run test:full` before merging anything that touches the UI or the
+  host. There is no hosted CI workflow; do not add one.
+
+## Design rules
+
+- **Offline and private.** The app makes no network connections and has no telemetry. Do not add
+  a dependency or a feature that does.
+- **Vault confinement.** Every file operation goes through `Vault` in
+  [`crates/json-glass-core`](./crates/json-glass-core), which refuses paths outside the opened
+  folder. The UI never touches the file system directly.
+- **Least privilege.** The web view gets only the Tauri capabilities in
+  [`src-tauri/capabilities`](./src-tauri/capabilities) and a strict content security policy.
+- **No UI framework and no UI build step.** [`ui`](./ui) is plain ES modules. npm packages are
+  development tooling only.
+- **Core stays pure.** `json-glass-core` has no UI and no Tauri dependency and is tested on its
+  own.
+- **Tests with every change.** Rust unit tests for the core and host, `node --test` unit tests
+  for pure UI logic, and an end-to-end test for user-visible behaviour.
+- **Document everything public**: Rust doc comments and JSDoc.
+- **Small functions, bounded loops, no swallowed errors.** Logs go to stdout.
+- **Documentation uses relative links** and platform-neutral instructions. Every command in the
+  README must have been run.

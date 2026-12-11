@@ -1,0 +1,179 @@
+# JSON Glass
+
+A stand-alone desktop app for working with JSON: a JSON Schema validator, a JSON-LD validator and
+a JSON pretty printer and editor in one window. You open a folder as a _vault_ and work on its
+files in tabs, with a file explorer, a command palette and a live problems panel.
+
+Built with Rust and [Tauri 2](https://tauri.app/). The user interface is plain JavaScript, HTML
+and CSS with no framework, no runtime dependencies and no build step.
+
+![Schema validation in the dark theme](./docs/images/schema-validation.png)
+
+| Split view                                  | Light theme                                   |
+| ------------------------------------------- | --------------------------------------------- |
+| ![Split view](./docs/images/split-view.png) | ![Light theme](./docs/images/light-theme.png) |
+
+## What it does
+
+- **Edit JSON** with syntax highlighting, bracket pairing, automatic indentation, and source,
+  tree and split views. The tree view shows types and sizes, and selecting a node jumps to its
+  source.
+- **Pretty print** with 2 spaces, 4 spaces or tabs, **minify**, and **sort keys**. Formatting
+  keeps number spelling and string escapes exactly as written.
+- **Report syntax errors** with the line, the column and a plain-language message, including
+  common slips such as trailing commas, single quotes and comments.
+- **Validate against JSON Schema** (drafts 4, 6, 7, 2019-09 and 2020-12). Each violation is
+  underlined in the source and listed with its JSON Pointer. A schema is found in one of three
+  ways:
+  1. the file's own `$schema` property points at a schema in the vault or at a known `$id`;
+  2. the file is associated with a schema (right-click a schema in the explorer, or run _Choose a schema for this file_);
+  3. the file is itself a schema, and is checked against its meta-schema.
+- **Validate JSON-LD**: any file with an `@context` is expanded with a JSON-LD 1.1 processor.
+  Invalid contexts, invalid keywords and properties that no context defines (usually typos) are
+  reported at their position.
+- **Search the vault**, jump to any file with fuzzy search, and run every action from the
+  command palette.
+- **Dark and light themes**, adjustable font size and indentation, optional format on save.
+
+## Privacy and offline use
+
+JSON Glass makes no network connections. There is no account and no telemetry. Files are read
+and written only inside the vault folder you open.
+
+Remote schemas and JSON-LD contexts are never downloaded. Four common contexts are bundled
+(schema.org, ActivityStreams 2.0, and Verifiable Credentials v1 and v2; see
+[NOTICE.md](./NOTICE.md)). For any other remote context or schema, save a copy in the vault and
+map its URL to that copy in the vault configuration below.
+
+## Vault configuration
+
+Schema associations and URL mappings live in `.json-glass/config.json` inside the vault, so they
+travel with the folder. The app writes this file when you associate a schema; you can also edit
+it by hand.
+
+```json
+{
+  "schemas": [{ "fileMatch": ["data/*.json", "people/**/*.json"], "schema": "schemas/person.schema.json" }],
+  "contexts": {
+    "https://example.org/contexts/v1": "contexts/example-v1.jsonld"
+  }
+}
+```
+
+- `schemas`: the first rule whose `fileMatch` glob matches a file's vault-relative path wins.
+  `*` matches within one folder and `**` matches across folders.
+- `contexts`: maps a remote context or schema URL to a file in the vault.
+
+[`examples/sample-vault`](./examples/sample-vault) is a small vault to try: it contains valid and
+invalid files for both JSON Schema and JSON-LD.
+
+## Keyboard shortcuts
+
+`Mod` is Ctrl on Linux and Windows and Cmd on macOS.
+
+| Action                           | Shortcut            |
+| -------------------------------- | ------------------- |
+| Command palette                  | Mod+P               |
+| Go to file                       | Mod+O               |
+| New file                         | Mod+N               |
+| Save / Save all                  | Mod+S / Mod+Shift+S |
+| Close tab                        | Mod+W               |
+| Format document                  | Shift+Alt+F         |
+| Cycle source / split / tree view | Mod+E               |
+| Search in vault                  | Mod+Shift+F         |
+| Toggle left / right sidebar      | Mod+B / Mod+Shift+B |
+| Settings                         | Mod+,               |
+
+## Build from source
+
+### Prerequisites
+
+- [Rust](https://rustup.rs/) through rustup. The toolchain version is pinned in
+  [`rust-toolchain.toml`](./rust-toolchain.toml) and installs itself.
+- [Node.js](https://nodejs.org/) 22 or later (development tooling only).
+- The Tauri 2 system prerequisites for your platform, listed at
+  <https://tauri.app/start/prerequisites/>: WebKitGTK 4.1 on Linux, the Xcode command line
+  tools on macOS, and the Microsoft C++ Build Tools and WebView2 on Windows.
+
+On Debian or Ubuntu, one script installs everything, including what the end-to-end tests need:
+
+```bash
+bash scripts/setup-dev-environment.sh
+```
+
+On other systems, install the prerequisites above and then run:
+
+```bash
+npm ci
+```
+
+### Run and build
+
+Run the app in development mode:
+
+```bash
+npm run dev
+```
+
+In the app, choose _Open folder as vault_ and pick `examples/sample-vault` to try it.
+
+Build the release binary and the installers for the current platform (written to
+`target/release/bundle/`):
+
+```bash
+npm run build
+```
+
+## Tests
+
+Run the quick quality gate (formatting, lint, Rust tests and JavaScript unit tests). The
+pre-commit hook runs the same gate:
+
+```bash
+npm test
+```
+
+Run the full gate, which also builds the app and runs the end-to-end tests against the real
+binary:
+
+```bash
+npm run test:full
+```
+
+Run one suite on its own:
+
+```bash
+cargo test --workspace
+```
+
+```bash
+npm run test:unit
+```
+
+```bash
+npm run test:e2e
+```
+
+The end-to-end tests drive the built application through WebDriver (`tauri-driver`) on Linux,
+where they start their own virtual display. They have not been run on Windows, and macOS has no
+WebDriver for the system web view.
+
+Reports are written to `reports/`: `cargo-test.txt`, `unit.xml` (JUnit) and
+`e2e/results.json` with screenshots beside it.
+
+## Project layout
+
+| Path                                                 | Contents                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------- |
+| [`crates/json-glass-core`](./crates/json-glass-core) | Parser, formatter, validators and vault file access. No UI, no network. |
+| [`src-tauri`](./src-tauri)                           | The Tauri 2 desktop host and its commands.                              |
+| [`ui`](./ui)                                         | The user interface: plain ES modules, HTML and CSS.                     |
+| [`tests`](./tests)                                   | JavaScript unit tests and the end-to-end suite.                         |
+| [`scripts`](./scripts)                               | Setup script and the local quality gate.                                |
+
+See [AGENTS.md](./AGENTS.md) for the contribution workflow and [CHANGELOG.md](./CHANGELOG.md)
+for release notes.
+
+## Licence
+
+MIT. See [LICENSE](./LICENSE) and [NOTICE.md](./NOTICE.md).
