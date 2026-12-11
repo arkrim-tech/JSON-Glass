@@ -1,0 +1,10 @@
+{
+  "name": "",
+  "email": "not-an-email",
+  "age": -4,
+  "address": {
+    "city": "Paris",
+    "country": "France"
+  },
+  "nickname": "Bro"
+}

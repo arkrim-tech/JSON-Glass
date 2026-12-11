@@ -1,0 +1,11 @@
+{
+  "name": "Ada Lovelace",
+  "email": "ada@example.org",
+  "age": 36,
+  "address": {
+    "street": "12 St James's Square",
+    "city": "London",
+    "country": "GB"
+  },
+  "tags": ["mathematics", "computing"]
+}

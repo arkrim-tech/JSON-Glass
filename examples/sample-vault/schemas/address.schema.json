@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/address.schema.json",
+  "title": "Address",
+  "type": "object",
+  "required": ["city", "country"],
+  "properties": {
+    "street": { "type": "string" },
+    "city": { "type": "string" },
+    "country": { "type": "string", "pattern": "^[A-Z]{2}$" }
+  }
+}

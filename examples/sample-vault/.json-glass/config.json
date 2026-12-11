@@ -1,0 +1,9 @@
+{
+  "schemas": [
+    {
+      "fileMatch": ["data/ada.json", "data/broken.json"],
+      "schema": "schemas/person.schema.json"
+    }
+  ],
+  "contexts": {}
+}
