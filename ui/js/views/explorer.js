@@ -21,7 +21,9 @@ const expanded = new Set();
 export function createExplorer() {
   const list = h('div.explorer-list', { role: 'tree', 'aria-label': 'Files' });
   const title = h('div.panel-title');
-  const actions = h('div.panel-actions', {},
+  const actions = h(
+    'div.panel-actions',
+    {},
     toolButton('newFile', 'New file', () => createFileIn()),
     toolButton('newFolder', 'New folder', () => createFolderIn()),
     toolButton('refresh', 'Refresh', () => refreshEntries()),
@@ -113,10 +115,12 @@ export function sortForDisplay(entries) {
   const isDir = new Map(entries.map((entry) => [entry.path, entry.isDir]));
   const sortKey = (entry) => {
     const parts = entry.path.split('/');
-    return parts.map((part, i) => {
-      const prefix = parts.slice(0, i + 1).join('/');
-      return `${isDir.get(prefix) ? '0' : '1'}${part.toLowerCase()}`;
-    }).join('/');
+    return parts
+      .map((part, i) => {
+        const prefix = parts.slice(0, i + 1).join('/');
+        return `${isDir.get(prefix) ? '0' : '1'}${part.toLowerCase()}`;
+      })
+      .join('/');
   };
   return [...entries].sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
 }
@@ -132,28 +136,32 @@ function entryRow(entry, list) {
   const depth = entry.path.split('/').length - 1;
   const open = expanded.has(entry.path);
   const doc = state.docs.find((d) => d.path === entry.path);
-  const classes = ['explorer-row', entry.isDir ? 'folder' : 'file', open ? 'open' : '', state.active?.path === entry.path ? 'active' : ''].filter(Boolean).join('.');
+  const classes = ['explorer-row', entry.isDir ? 'folder' : 'file', open ? 'open' : '', state.active?.path === entry.path ? 'active' : '']
+    .filter(Boolean)
+    .join('.');
   const activateRow = () => {
     if (!entry.isDir) return void openFile(entry.path);
     if (open) expanded.delete(entry.path);
     else expanded.add(entry.path);
     render(list);
   };
-  return h(`div.${classes}`, {
-    role: 'treeitem',
-    tabIndex: 0,
-    title: entry.path,
-    'aria-expanded': entry.isDir ? String(open) : null,
-    'data-path': entry.path,
-    style: { paddingLeft: `${8 + depth * 14}px` },
-    onclick: activateRow,
-    onkeydown: (event) => (event.key === 'Enter' || event.key === ' ') && (event.preventDefault(), activateRow()),
-    oncontextmenu: (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openMenu(event.clientX, event.clientY, entry.isDir ? folderMenu(entry.path) : fileMenu(entry.path));
+  return h(
+    `div.${classes}`,
+    {
+      role: 'treeitem',
+      tabIndex: 0,
+      title: entry.path,
+      'aria-expanded': entry.isDir ? String(open) : null,
+      'data-path': entry.path,
+      style: { paddingLeft: `${8 + depth * 14}px` },
+      onclick: activateRow,
+      onkeydown: (event) => (event.key === 'Enter' || event.key === ' ') && (event.preventDefault(), activateRow()),
+      oncontextmenu: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openMenu(event.clientX, event.clientY, entry.isDir ? folderMenu(entry.path) : fileMenu(entry.path));
+      },
     },
-  },
     entry.isDir ? icon('chevron', 14) : h('span.explorer-gap'),
     h('span.explorer-name', {}, baseName(entry.path)),
     doc?.dirty ? h('span.dirty-dot', { title: 'Unsaved changes' }) : null,
@@ -172,7 +180,9 @@ function folderMenu(path) {
     { label: 'New folder', icon: 'newFolder', run: () => (expanded.add(path), createFolderIn(path)) },
   ];
   if (!path) return items;
-  return [...items, 'separator',
+  return [
+    ...items,
+    'separator',
     { label: 'Rename…', run: () => renameEntry(path) },
     { label: 'Copy path', run: () => copyText(path) },
     'separator',

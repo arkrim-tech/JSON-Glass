@@ -16,7 +16,11 @@ import { activate, closeDoc } from '../workspace.js';
  */
 export function createTabBar(onNewTab) {
   const tabs = h('div.tabs', { role: 'tablist', 'aria-label': 'Open files' });
-  const add = h('button.icon-button.tab-add', { type: 'button', title: 'Open a file (Ctrl+O)', 'aria-label': 'Open a file', onclick: onNewTab }, icon('plus', 16));
+  const add = h(
+    'button.icon-button.tab-add',
+    { type: 'button', title: 'Open a file (Ctrl+O)', 'aria-label': 'Open a file', onclick: onNewTab },
+    icon('plus', 16),
+  );
   const bar = h('div.tab-bar', {}, tabs, add);
   const render = () => {
     tabs.replaceChildren(...state.docs.map(tabElement));
@@ -37,29 +41,39 @@ export function createTabBar(onNewTab) {
 function tabElement(doc) {
   const active = doc === state.active;
   const errors = doc.analysis?.problems.filter((p) => p.severity === 'error').length ?? 0;
-  const close = h('button.tab-close', {
-    type: 'button',
-    'aria-label': `Close ${baseName(doc.path)}`,
-    title: 'Close (Ctrl+W)',
-    onclick: (event) => {
-      event.stopPropagation();
-      closeDoc(doc);
+  const close = h(
+    'button.tab-close',
+    {
+      type: 'button',
+      'aria-label': `Close ${baseName(doc.path)}`,
+      title: 'Close (Ctrl+W)',
+      onclick: (event) => {
+        event.stopPropagation();
+        closeDoc(doc);
+      },
     },
-  }, doc.dirty ? h('span.dirty-dot') : null, icon('close', 13));
-  return h(`div.tab${active ? '.active' : ''}${doc.dirty ? '.dirty' : ''}${errors ? '.has-errors' : ''}`, {
-    role: 'tab',
-    tabIndex: 0,
-    title: doc.path,
-    'aria-selected': String(active),
-    'data-path': doc.path,
-    onclick: () => activate(doc),
-    onkeydown: (event) => event.key === 'Enter' && activate(doc),
-    onauxclick: (event) => event.button === 1 && closeDoc(doc),
-    oncontextmenu: (event) => {
-      event.preventDefault();
-      openMenu(event.clientX, event.clientY, tabMenu(doc));
+    doc.dirty ? h('span.dirty-dot') : null,
+    icon('close', 13),
+  );
+  return h(
+    `div.tab${active ? '.active' : ''}${doc.dirty ? '.dirty' : ''}${errors ? '.has-errors' : ''}`,
+    {
+      role: 'tab',
+      tabIndex: 0,
+      title: doc.path,
+      'aria-selected': String(active),
+      'data-path': doc.path,
+      onclick: () => activate(doc),
+      onkeydown: (event) => event.key === 'Enter' && activate(doc),
+      onauxclick: (event) => event.button === 1 && closeDoc(doc),
+      oncontextmenu: (event) => {
+        event.preventDefault();
+        openMenu(event.clientX, event.clientY, tabMenu(doc));
+      },
     },
-  }, h('span.tab-name', {}, baseName(doc.path)), close);
+    h('span.tab-name', {}, baseName(doc.path)),
+    close,
+  );
 }
 
 /**

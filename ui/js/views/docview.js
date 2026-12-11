@@ -74,9 +74,16 @@ function showActive({ view, crumbs, modeSwitch, sourcePane, treePane, body }) {
   }
   body.dataset.mode = doc.mode;
   renderCrumbs(crumbs, doc);
-  modeSwitch.replaceChildren(...MODES.map(({ mode, label, iconName }) =>
-    h(`button.mode-button${doc.mode === mode ? '.active' : ''}`, { type: 'button', title: `${label} view`, 'aria-pressed': String(doc.mode === mode), onclick: () => setMode(doc, mode) },
-      icon(iconName, 15), h('span', {}, label))));
+  modeSwitch.replaceChildren(
+    ...MODES.map(({ mode, label, iconName }) =>
+      h(
+        `button.mode-button${doc.mode === mode ? '.active' : ''}`,
+        { type: 'button', title: `${label} view`, 'aria-pressed': String(doc.mode === mode), onclick: () => setMode(doc, mode) },
+        icon(iconName, 15),
+        h('span', {}, label),
+      ),
+    ),
+  );
   if (sourcePane.firstChild !== doc.editor.element) sourcePane.replaceChildren(doc.editor.element);
   doc.editor.syncScroll();
   if (doc.mode !== 'source') renderActiveTree(treePane);

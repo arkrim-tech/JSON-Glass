@@ -615,11 +615,11 @@ kbd {
   padding-left: 12px;
   color: var(--text-faint);
   font: 11px var(--font-ui);
-  opacity: 0;
+  display: none;
 }
 
 .tree-row:hover .tree-type {
-  opacity: 1;
+  display: inline;
 }
 
 .tree-more {

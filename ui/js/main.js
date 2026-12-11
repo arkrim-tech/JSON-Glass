@@ -83,7 +83,10 @@ function openDocMenu(event) {
   const rect = event.currentTarget.getBoundingClientRect();
   const wanted = ['file.save', 'format.pretty', 'format.minify', 'format.sort', 'schema.choose', 'edit.copyPointer', 'file.reload', 'file.close'];
   const commands = availableCommands();
-  const items = wanted.map((id) => commands.find((command) => command.id === id)).filter(Boolean).map((command) => ({ label: command.title, run: command.run }));
+  const items = wanted
+    .map((id) => commands.find((command) => command.id === id))
+    .filter(Boolean)
+    .map((command) => ({ label: command.title, run: command.run }));
   openMenu(rect.right - 240, rect.bottom + 4, items);
 }
 
@@ -130,7 +133,9 @@ function buildApp() {
     { id: 'app.settings', title: 'Open settings', keys: 'Mod+,', run: openSettings },
     { id: 'app.about', title: 'About JSON Glass', run: openAbout },
   ]);
-  const ribbon = h('nav.ribbon', { 'aria-label': 'Main' },
+  const ribbon = h(
+    'nav.ribbon',
+    { 'aria-label': 'Main' },
     ribbonButton('files', 'Files', () => showPanel('files')),
     ribbonButton('search', 'Search in vault', () => showPanel('search')),
     ribbonButton('command', 'Command palette', openCommandPalette),
@@ -154,7 +159,17 @@ function buildApp() {
   });
   const center = h('div.center', {}, createTabBar(quickSwitch), createDocView(openDocMenu, emptyState));
   const statusBar = createStatusBar(() => (updateSettings({ rightOpen: true }), bus.emit('show-problems')));
-  return h('div.app', {}, ribbon, h('aside.sidebar.left', { 'aria-label': 'Sidebar' }, explorer, search.element), leftHandle, center, rightHandle, rightBar, statusBar);
+  return h(
+    'div.app',
+    {},
+    ribbon,
+    h('aside.sidebar.left', { 'aria-label': 'Sidebar' }, explorer, search.element),
+    leftHandle,
+    center,
+    rightHandle,
+    rightBar,
+    statusBar,
+  );
 }
 
 /**
@@ -165,7 +180,18 @@ function buildApp() {
 async function start() {
   const root = document.getElementById('root');
   if (!hostAvailable()) {
-    root.replaceChildren(h('div.welcome', {}, h('div.welcome-card', {}, h('h1', {}, 'JSON Glass'), h('p', {}, 'This page is the user interface of the JSON Glass desktop application and only works inside it.'))));
+    root.replaceChildren(
+      h(
+        'div.welcome',
+        {},
+        h(
+          'div.welcome-card',
+          {},
+          h('h1', {}, 'JSON Glass'),
+          h('p', {}, 'This page is the user interface of the JSON Glass desktop application and only works inside it.'),
+        ),
+      ),
+    );
     return;
   }
   const app = buildApp();

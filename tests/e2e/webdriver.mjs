@@ -67,6 +67,9 @@ export async function startDriver() {
   throw new Error('tauri-driver did not start listening on port 4444. Is it installed (cargo install tauri-driver)?');
 }
 
+/** WebDriver codes for the special keys the tests press. */
+export const KEYS = { ctrl: '\uE009', shift: '\uE008', alt: '\uE00A', enter: '\uE007', escape: '\uE00C', backspace: '\uE003' };
+
 /** A WebDriver session bound to one running application window. */
 export class Session {
   /** @param {string} id The session id the driver assigned. */
@@ -124,11 +127,15 @@ export class Session {
    * @returns {Promise<void>} Resolves once the element was found and clicked.
    */
   async click(selector, text = '') {
-    await this.waitFor(`${selector} "${text}"`, `
+    await this.waitFor(
+      `${selector} "${text}"`,
+      `
       const element = [...document.querySelectorAll(arguments[0])].find((el) => el.textContent.includes(arguments[1]));
       if (!element) return false;
       element.click();
-      return true;`, [selector, text]);
+      return true;`,
+      [selector, text],
+    );
   }
 
   /**
@@ -138,8 +145,23 @@ export class Session {
    * @returns {Promise<void>} Resolves when the keys were sent.
    */
   async type(text) {
-    const actions = [...text].flatMap((value) => [{ type: 'keyDown', value }, { type: 'keyUp', value }]);
+    const actions = [...text].flatMap((value) => [
+      { type: 'keyDown', value },
+      { type: 'keyUp', value },
+    ]);
     await send('POST', `/session/${this.id}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions }] });
+  }
+
+  /**
+   * Presses a key combination, such as Ctrl+Shift+F.
+   *
+   * @param {...string} keys The keys to hold together, modifiers first. Use {@link KEYS} for special keys.
+   * @returns {Promise<void>} Resolves when the keys were pressed and released.
+   */
+  async chord(...keys) {
+    const down = keys.map((value) => ({ type: 'keyDown', value }));
+    const up = [...keys].reverse().map((value) => ({ type: 'keyUp', value }));
+    await send('POST', `/session/${this.id}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [...down, ...up] }] });
   }
 
   /**

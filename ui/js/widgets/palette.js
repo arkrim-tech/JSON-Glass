@@ -94,7 +94,9 @@ function matchingItems(query, items, createItem) {
 function paletteRow({ item, positions }, isSelected, pick) {
   const marked = new Set(positions);
   const label = h('span.palette-label', {}, ...[...item.label].map((ch, i) => (marked.has(i) ? h('b', {}, ch) : ch)));
-  return h(`div.palette-item${isSelected ? '.selected' : ''}`, { role: 'option', 'aria-selected': String(isSelected), onmousedown: (event) => event.preventDefault(), onclick: pick },
+  return h(
+    `div.palette-item${isSelected ? '.selected' : ''}`,
+    { role: 'option', 'aria-selected': String(isSelected), onmousedown: (event) => event.preventDefault(), onclick: pick },
     label,
     item.detail ? h('span.palette-detail', {}, item.detail) : null,
     item.hint ? h('kbd.palette-hint', {}, item.hint) : null,

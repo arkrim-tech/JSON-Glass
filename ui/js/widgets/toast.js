@@ -5,7 +5,7 @@
 import { h } from '../dom.js';
 
 /** How long a notice stays, in milliseconds, by kind. */
-const DURATION = { info: 3500, success: 2500, error: 8000 };
+const DURATION = { info: 3500, success: 2500, error: 6000 };
 
 /**
  * Returns the container that holds notices, creating it on first use.
