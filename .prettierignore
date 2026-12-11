@@ -1,0 +1,9 @@
+target/
+node_modules/
+reports/
+src-tauri/gen/
+src-tauri/icons/
+crates/json-glass-core/contexts/
+examples/
+package-lock.json
+Cargo.lock

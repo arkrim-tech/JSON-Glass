@@ -25,33 +25,62 @@ test('tokens cover the whole text in order', () => {
 
 test('keys are distinguished from string values', () => {
   assert.deepEqual(pairs('{"a" : "b", "c":{"d":"e"}}'), [
-    ['brace', '{'], ['key', '"a"'], ['colon', ':'], ['string', '"b"'], ['comma', ','],
-    ['key', '"c"'], ['colon', ':'], ['brace', '{'], ['key', '"d"'], ['colon', ':'], ['string', '"e"'],
-    ['brace', '}'], ['brace', '}'],
+    ['brace', '{'],
+    ['key', '"a"'],
+    ['colon', ':'],
+    ['string', '"b"'],
+    ['comma', ','],
+    ['key', '"c"'],
+    ['colon', ':'],
+    ['brace', '{'],
+    ['key', '"d"'],
+    ['colon', ':'],
+    ['string', '"e"'],
+    ['brace', '}'],
+    ['brace', '}'],
   ]);
 });
 
 test('numbers and literals are recognised', () => {
-  assert.deepEqual(pairs('[0, -1.5, 2e10, true, false, null]').filter(([t]) => t === 'number' || t === 'literal'), [
-    ['number', '0'], ['number', '-1.5'], ['number', '2e10'], ['literal', 'true'], ['literal', 'false'], ['literal', 'null'],
-  ]);
+  assert.deepEqual(
+    pairs('[0, -1.5, 2e10, true, false, null]').filter(([t]) => t === 'number' || t === 'literal'),
+    [
+      ['number', '0'],
+      ['number', '-1.5'],
+      ['number', '2e10'],
+      ['literal', 'true'],
+      ['literal', 'false'],
+      ['literal', 'null'],
+    ],
+  );
 });
 
 test('malformed input becomes invalid tokens instead of throwing', () => {
   assert.deepEqual(pairs("{'a': nope}"), [
-    ['brace', '{'], ['invalid', "'a'"], ['colon', ':'], ['invalid', 'nope'], ['brace', '}'],
+    ['brace', '{'],
+    ['invalid', "'a'"],
+    ['colon', ':'],
+    ['invalid', 'nope'],
+    ['brace', '}'],
   ]);
 });
 
 test('an unclosed string ends at the line break', () => {
   const text = '{"a": "oops\n}';
-  assert.deepEqual(pairs(text).map(([type]) => type), ['brace', 'key', 'colon', 'invalid', 'brace']);
+  assert.deepEqual(
+    pairs(text).map(([type]) => type),
+    ['brace', 'key', 'colon', 'invalid', 'brace'],
+  );
 });
 
 test('escaped quotes and backslashes stay inside the string', () => {
-  assert.deepEqual(pairs('["a\\\\", "b\\"c"]').filter(([t]) => t === 'string'), [
-    ['string', '"a\\\\"'], ['string', '"b\\"c"'],
-  ]);
+  assert.deepEqual(
+    pairs('["a\\\\", "b\\"c"]').filter(([t]) => t === 'string'),
+    [
+      ['string', '"a\\\\"'],
+      ['string', '"b\\"c"'],
+    ],
+  );
 });
 
 test('empty text yields no tokens', () => {
