@@ -35,6 +35,32 @@ and CSS with no framework, no runtime dependencies and no build step.
   command palette.
 - **Dark and light themes**, adjustable font size and indentation, optional format on save.
 
+## Install
+
+Installers for JSON Glass 0.1.0 are attached to the
+[v0.1.0 release](https://github.com/arkrim-tech/JSON-Glass/releases/tag/v0.1.0). Download the one
+for your system:
+
+| System                               | File                              | How to install                                             |
+| ------------------------------------ | --------------------------------- | ---------------------------------------------------------- |
+| macOS (Apple silicon and Intel)      | `JSON.Glass_0.1.0_universal.dmg`  | Open the file and drag JSON Glass to Applications.         |
+| Windows 10 or 11, 64-bit             | `JSON.Glass_0.1.0_x64-setup.exe`  | Run the installer.                                         |
+| Windows, for managed deployment      | `JSON.Glass_0.1.0_x64_en-US.msi`  | Run the installer, or deploy it with your management tool. |
+| Debian, Ubuntu and derivatives       | `JSON.Glass_0.1.0_amd64.deb`      | `sudo apt install ./JSON.Glass_0.1.0_amd64.deb`            |
+| Fedora, RHEL, openSUSE               | `JSON.Glass-0.1.0-1.x86_64.rpm`   | `sudo dnf install ./JSON.Glass-0.1.0-1.x86_64.rpm`         |
+| Any 64-bit Linux, without installing | `JSON.Glass_0.1.0_amd64.AppImage` | `chmod +x JSON.Glass_0.1.0_amd64.AppImage`, then run it.   |
+
+The installers are not signed yet, so the system warns on first start:
+
+- **macOS:** right-click the app and choose _Open_, or allow it under _System Settings_, then
+  _Privacy & Security_.
+- **Windows:** in the SmartScreen dialog choose _More info_, then _Run anyway_.
+
+The Linux packages are covered by the end-to-end tests. The macOS and Windows installers are
+built by the release workflow and have not been tested on those systems yet; please report
+problems. Windows needs the WebView2 runtime, which Windows 11 includes and the installer
+fetches when it is missing.
+
 ## Privacy and offline use
 
 JSON Glass makes no network connections. There is no account and no telemetry. Files are read
