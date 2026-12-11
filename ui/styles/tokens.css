@@ -1,0 +1,72 @@
+/* Design tokens. Every colour, size and font used by the UI is defined here, per theme. */
+
+:root {
+  --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --radius-l: 10px;
+  --ribbon-width: 44px;
+  --tab-height: 36px;
+  --status-height: 24px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-primary: #1e2023;
+  --bg-secondary: #25282c;
+  --bg-tertiary: #2e3237;
+  --bg-hover: #353a40;
+  --bg-active: #3c424a;
+  --border: #3a3f46;
+  --text: #dcdfe4;
+  --text-muted: #a3a9b3;
+  --text-faint: #7d848f;
+  --accent: #4cc9b8;
+  --accent-strong: #6fdccd;
+  --accent-text: #0c211e;
+  --error: #ff7b72;
+  --warning: #e3b341;
+  --info: #79b8ff;
+  --ok: #56d364;
+  --selection: rgba(76, 201, 184, 0.28);
+  --active-line: rgba(255, 255, 255, 0.045);
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.5);
+  --tok-key: #7fd1ff;
+  --tok-string: #b5e08a;
+  --tok-number: #f2a56b;
+  --tok-literal: #c9a0ff;
+  --tok-punct: #9aa2ad;
+  --tok-invalid: #ff7b72;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f6f7f8;
+  --bg-tertiary: #eceef1;
+  --bg-hover: #e4e7eb;
+  --bg-active: #d9dde3;
+  --border: #d5d9df;
+  --text: #22262b;
+  --text-muted: #4f5761;
+  --text-faint: #6b7380;
+  --accent: #0e7c6f;
+  --accent-strong: #0a655a;
+  --accent-text: #ffffff;
+  --error: #c62828;
+  --warning: #8a5a00;
+  --info: #1565c0;
+  --ok: #1b7a2f;
+  --selection: rgba(14, 124, 111, 0.22);
+  --active-line: rgba(0, 0, 0, 0.04);
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
+  --overlay: rgba(30, 34, 40, 0.35);
+  --tok-key: #0b5cad;
+  --tok-string: #2f6f12;
+  --tok-number: #a34a00;
+  --tok-literal: #7a3fb8;
+  --tok-punct: #5b6370;
+  --tok-invalid: #c62828;
+}
