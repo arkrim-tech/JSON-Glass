@@ -1,6 +1,6 @@
 # JSON Glass
 
-A stand-alone desktop app for working with JSON: a JSON Schema validator, a JSON-LD validator and
+A local-first desktop app for working with JSON: a JSON Schema validator, a JSON-LD validator and
 a JSON pretty printer and editor in one window. You open a folder as a _vault_ and work on its
 files in tabs, with a file explorer, a command palette and a live problems panel.
 
