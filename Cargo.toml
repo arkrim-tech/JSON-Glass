@@ -1,0 +1,18 @@
+# JSON Glass Cargo workspace: the pure validation core and the Tauri 2 desktop host.
+[workspace]
+resolver = "3"
+members = ["crates/json-glass-core", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+authors = ["Pieter Van Garderen"]
+repository = "https://github.com/arkrim-tech/json-glass"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = true

@@ -1,0 +1,8 @@
+target/
+node_modules/
+src-tauri/gen/
+test-results/
+playwright-report/
+reports/
+*.json-glass-tmp
+.DS_Store
