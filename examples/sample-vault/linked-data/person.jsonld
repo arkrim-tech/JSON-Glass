@@ -1,0 +1,12 @@
+{
+  "@context": "https://schema.org",
+  "@type": "Person",
+  "@id": "https://example.org/people/ada",
+  "name": "Ada Lovelace",
+  "jobTitle": "Mathematician",
+  "birthDate": "1815-12-10",
+  "knows": {
+    "@type": "Person",
+    "name": "Charles Babbage"
+  }
+}
