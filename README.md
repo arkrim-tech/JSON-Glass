@@ -148,8 +148,22 @@ Windows itself with `npm run build` also produces an `.msi`.
 ### macOS
 
 macOS bundles (`.app` and `.dmg`) can only be built on a Mac, because they need Apple's SDK and
-tools. On a Mac with the prerequisites above, `npm run build` should produce them; this has not been
-tried yet.
+tools. The release workflow below builds them on a hosted Mac.
+
+## Releases
+
+[`release.yml`](./.github/workflows/release.yml) builds the installers on GitHub-hosted Linux,
+Windows and macOS machines and attaches them to a **draft** release: `.deb`, `.rpm` and AppImage
+for Linux, `.exe` and `.msi` for Windows, and a universal `.dmg` for macOS. It runs when a
+version tag such as `v0.1.0` is pushed, or by hand from the repository's _Actions_ tab
+(_Release_, then _Run workflow_). A manual run takes the version from `package.json`.
+
+Nothing is published automatically. Review the draft under _Releases_ and publish it yourself;
+publishing a draft from a manual run creates the tag.
+
+The installers are unsigned, so Windows SmartScreen and macOS Gatekeeper warn on first run.
+Signing needs a Windows code-signing certificate and an Apple Developer ID, added as repository
+secrets; that is not set up yet. The workflow builds installers only: lint and tests stay local.
 
 ## Tests
 

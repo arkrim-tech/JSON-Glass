@@ -14,7 +14,8 @@ These rules apply to people and to AI agents.
   a [CHANGELOG.md](./CHANGELOG.md) entry.
 - **The quality gate is local.** [`scripts/pre-commit.sh`](./scripts/pre-commit.sh) runs as the
   pre-commit hook. Run `npm run test:full` before merging anything that touches the UI or the
-  host. There is no hosted CI workflow; do not add one.
+  host. Lint and tests never move to hosted CI. The only hosted workflow is
+  [`release.yml`](./.github/workflows/release.yml), which builds installers; do not add others.
 
 ## Design rules
 
