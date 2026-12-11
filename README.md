@@ -124,6 +124,33 @@ Build the release binary and the installers for the current platform (written to
 npm run build
 ```
 
+### Windows installer from Linux
+
+The Windows installer can be cross-built on Debian or Ubuntu. Install the cross toolchain once:
+
+```bash
+sudo apt-get install -y nsis mingw-w64 lld llvm
+```
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+```
+
+Then build the installer (written to `target/x86_64-pc-windows-gnu/release/bundle/nsis/`):
+
+```bash
+npm run build:windows
+```
+
+The installer is unsigned and has not been run on Windows by the test suite. A build made on
+Windows itself with `npm run build` also produces an `.msi`.
+
+### macOS
+
+macOS bundles (`.app` and `.dmg`) can only be built on a Mac, because they need Apple's SDK and
+tools. On a Mac with the prerequisites above, `npm run build` should produce them; this has not been
+tried yet.
+
 ## Tests
 
 Run the quick quality gate (formatting, lint, Rust tests and JavaScript unit tests). The

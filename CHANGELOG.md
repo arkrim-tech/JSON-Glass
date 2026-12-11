@@ -4,6 +4,16 @@ All notable changes to JSON Glass are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `npm run build:windows` cross-builds the Windows installer from Linux.
+
+### Changed
+
+- The host library is built as a Rust library only; the mobile library types are gone.
+
 ## 0.1.0 - 2026-12-11
 
 First release.
