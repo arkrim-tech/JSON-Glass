@@ -6,3 +6,4 @@ playwright-report/
 reports/
 *.json-glass-tmp
 .DS_Store
+data/
