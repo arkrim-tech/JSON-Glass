@@ -65,7 +65,9 @@ function menuRow(item) {
     closeMenu();
     item.run();
   };
-  return h(`button.menu-item${item.danger ? '.danger' : ''}`, { type: 'button', role: 'menuitem', onclick: run },
+  return h(
+    `button.menu-item${item.danger ? '.danger' : ''}`,
+    { type: 'button', role: 'menuitem', onclick: run },
     item.icon ? icon(item.icon, 15) : h('span.menu-icon-gap'),
     h('span.menu-label', {}, item.label),
     item.hint ? h('span.menu-hint', {}, item.hint) : null,

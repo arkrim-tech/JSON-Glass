@@ -64,8 +64,13 @@ function appendNode(rows, node, depth, context) {
       context.expanded.add(`${node.pointer}#all`);
       context.rerender();
     };
-    rows.push(h('button.tree-more', { type: 'button', style: { marginLeft: `${(depth + 1) * 16 + 22}px` }, onclick: showAll },
-      `Show all ${node.children.length} items (${node.children.length - limit} more)`));
+    rows.push(
+      h(
+        'button.tree-more',
+        { type: 'button', style: { marginLeft: `${(depth + 1) * 16 + 22}px` }, onclick: showAll },
+        `Show all ${node.children.length} items (${node.children.length - limit} more)`,
+      ),
+    );
   }
 }
 
@@ -87,20 +92,22 @@ function nodeRow(node, depth, open, context) {
     context.rerender();
   };
   const keyLabel = node.key === null ? null : h(`span.tree-key${typeof node.key === 'number' ? '.index' : ''}`, {}, String(node.key));
-  return h(`div.tree-row${context.selected === node.pointer ? '.selected' : ''}`, {
-    role: 'treeitem',
-    tabIndex: 0,
-    'aria-expanded': isContainer ? String(open) : null,
-    'data-pointer': node.pointer,
-    style: { paddingLeft: `${depth * 16 + 6}px` },
-    onclick: toggle,
-    ondblclick: () => context.onReveal(node),
-    onkeydown: (event) => treeKey(event, node, toggle, context),
-    oncontextmenu: (event) => {
-      event.preventDefault();
-      openMenu(event.clientX, event.clientY, nodeMenu(node, context));
+  return h(
+    `div.tree-row${context.selected === node.pointer ? '.selected' : ''}`,
+    {
+      role: 'treeitem',
+      tabIndex: 0,
+      'aria-expanded': isContainer ? String(open) : null,
+      'data-pointer': node.pointer,
+      style: { paddingLeft: `${depth * 16 + 6}px` },
+      onclick: toggle,
+      ondblclick: () => context.onReveal(node),
+      onkeydown: (event) => treeKey(event, node, toggle, context),
+      oncontextmenu: (event) => {
+        event.preventDefault();
+        openMenu(event.clientX, event.clientY, nodeMenu(node, context));
+      },
     },
-  },
     isContainer ? h(`span.tree-twist${open ? '.open' : ''}`, {}, icon('chevron', 13)) : h('span.tree-twist'),
     keyLabel,
     keyLabel ? h('span.tree-colon', {}, ':') : null,

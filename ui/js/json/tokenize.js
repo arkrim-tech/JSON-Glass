@@ -65,7 +65,11 @@ function readToken(text, pos) {
     const { end, closed } = scanString(text, pos);
     return { type: closed ? 'string' : 'invalid', start: pos, end: Math.max(end, pos + 1) };
   }
-  for (const [pattern, type] of [[WHITESPACE, 'whitespace'], [NUMBER, 'number'], [LITERAL, 'literal']]) {
+  for (const [pattern, type] of [
+    [WHITESPACE, 'whitespace'],
+    [NUMBER, 'number'],
+    [LITERAL, 'literal'],
+  ]) {
     const end = matchAt(pattern, text, pos);
     if (end > pos) return { type, start: pos, end };
   }

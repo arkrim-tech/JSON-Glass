@@ -77,7 +77,11 @@ export async function quickSwitch() {
  */
 export async function chooseSchemaFor(doc) {
   const items = fileItems().filter((item) => item.value !== doc.path);
-  const picked = await openPalette({ placeholder: `Choose a schema for ${doc.path}…`, items, emptyText: 'No other JSON files in the vault. Add a schema file first.' });
+  const picked = await openPalette({
+    placeholder: `Choose a schema for ${doc.path}…`,
+    items,
+    emptyText: 'No other JSON files in the vault. Add a schema file first.',
+  });
   if (picked) await associateSchema(doc.path, picked.value);
 }
 
@@ -123,7 +127,14 @@ function cycleMode(doc) {
  * @returns {Promise<void>} Resolves when the reload finished or was declined.
  */
 async function reloadWithConfirmation(doc) {
-  if (doc.dirty && !(await confirmDialog('Reload from disk', 'Discard your unsaved changes and load the file from disk?', { confirmLabel: 'Discard and reload', danger: true }))) return;
+  if (
+    doc.dirty &&
+    !(await confirmDialog('Reload from disk', 'Discard your unsaved changes and load the file from disk?', {
+      confirmLabel: 'Discard and reload',
+      danger: true,
+    }))
+  )
+    return;
   await reloadDocFromDisk(doc);
 }
 
@@ -194,10 +205,9 @@ export function matchesKeys(event, keys) {
   const parts = keys.split('+');
   const key = parts.at(-1).toLowerCase();
   const mod = IS_MAC ? event.metaKey : event.ctrlKey;
-  return event.key.toLowerCase() === key
-    && mod === parts.includes('Mod')
-    && event.shiftKey === parts.includes('Shift')
-    && event.altKey === parts.includes('Alt');
+  return (
+    event.key.toLowerCase() === key && mod === parts.includes('Mod') && event.shiftKey === parts.includes('Shift') && event.altKey === parts.includes('Alt')
+  );
 }
 
 /**

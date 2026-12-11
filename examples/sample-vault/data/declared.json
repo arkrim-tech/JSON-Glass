@@ -1,5 +1,6 @@
 {
-  "$schema": "../schemas/person.schema.json",
-  "name": "Grace Hopper",
-  "email": "grace@example.org"
+  "$schema": "../schemas/address.schema.json",
+  "street": "Herengracht 1",
+  "city": "Amsterdam",
+  "country": "NL"
 }

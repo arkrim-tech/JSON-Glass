@@ -182,9 +182,7 @@ export class Editor {
       const known = worstByLine.get(problem.start.line);
       if (!known || rank(problem.severity) > rank(known)) worstByLine.set(problem.start.line, problem.severity);
     }
-    const dots = [...worstByLine].map(([line, severity]) =>
-      h(`div.editor-dot.${severity}`, { style: { top: `${(line - 1) * this.lineHeight + PADDING}px` } }),
-    );
+    const dots = [...worstByLine].map(([line, severity]) => h(`div.editor-dot.${severity}`, { style: { top: `${(line - 1) * this.lineHeight + PADDING}px` } }));
     this.dots.replaceChildren(...dots);
   }
 

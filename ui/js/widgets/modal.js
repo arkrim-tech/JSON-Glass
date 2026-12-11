@@ -34,12 +34,18 @@ export function openModal({ title, body, buttons = [], className = '', submitVal
       if (previousFocus instanceof HTMLElement) previousFocus.focus();
       resolve(value);
     };
-    const footer = h('div.modal-footer', {}, ...buttons.map((button) => {
-      const classes = `button${button.primary ? '.primary' : ''}${button.danger ? '.danger' : ''}`;
-      return h(`button.${classes}`, { type: 'button', onclick: () => close(button.value) }, button.label);
-    }));
+    const footer = h(
+      'div.modal-footer',
+      {},
+      ...buttons.map((button) => {
+        const classes = `button${button.primary ? '.primary' : ''}${button.danger ? '.danger' : ''}`;
+        return h(`button.${classes}`, { type: 'button', onclick: () => close(button.value) }, button.label);
+      }),
+    );
     const closeButton = h('button.icon-button.modal-close', { type: 'button', 'aria-label': 'Close', onclick: () => close(null) }, icon('close', 16));
-    const box = h(`div.modal ${className}`.trim().replaceAll(' ', '.'), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    const box = h(
+      `div.modal ${className}`.trim().replaceAll(' ', '.'),
+      { role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       h('div.modal-header', {}, h('h2', {}, title), closeButton),
       h('div.modal-body', {}, body),
       buttons.length ? footer : null,
@@ -60,8 +66,11 @@ export function openModal({ title, body, buttons = [], className = '', submitVal
  * @returns {void}
  */
 function focusFirst(box, footer) {
-  const target = box.querySelector('.modal-body input, .modal-body select, .modal-body textarea')
-    ?? footer.querySelector('.primary') ?? footer.querySelector('button') ?? box.querySelector('button');
+  const target =
+    box.querySelector('.modal-body input, .modal-body select, .modal-body textarea') ??
+    footer.querySelector('.primary') ??
+    footer.querySelector('button') ??
+    box.querySelector('button');
   target?.focus();
   if (target instanceof HTMLInputElement) target.select();
 }
@@ -166,7 +175,10 @@ export async function promptDialog(title, { label = '', value = '', placeholder 
       title,
       body,
       submitValue,
-      buttons: [{ label: 'Cancel', value: null }, { label: confirmLabel, value: SUBMIT, primary: true }],
+      buttons: [
+        { label: 'Cancel', value: null },
+        { label: confirmLabel, value: SUBMIT, primary: true },
+      ],
     });
     if (result === null) return null;
     const text = result === SUBMIT ? submitValue() : result;

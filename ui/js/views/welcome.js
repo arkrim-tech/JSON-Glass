@@ -17,8 +17,12 @@ import { openRecentVault, pickVault } from '../vault.js';
  */
 export function createWelcome() {
   const recents = h('div.recent-list');
-  const element = h('div.welcome', {},
-    h('div.welcome-card', {},
+  const element = h(
+    'div.welcome',
+    {},
+    h(
+      'div.welcome-card',
+      {},
       h('img.welcome-logo', { src: 'assets/logo.svg', alt: '', width: 88, height: 88 }),
       h('h1', {}, 'JSON Glass'),
       h('p.welcome-tagline', {}, 'Edit, format and validate JSON, JSON Schema and JSON-LD. Offline, on your own files.'),
@@ -49,8 +53,15 @@ function renderRecents(container, paths) {
   if (paths.length === 0) return container.replaceChildren();
   container.replaceChildren(
     h('h2', {}, 'Recent vaults'),
-    ...paths.map((path) => h('button.recent', { type: 'button', title: path, onclick: () => openRecentVault(path) },
-      icon('vault', 16), h('span.recent-name', {}, baseName(path.replaceAll('\\', '/'))), h('span.recent-path', {}, path))),
+    ...paths.map((path) =>
+      h(
+        'button.recent',
+        { type: 'button', title: path, onclick: () => openRecentVault(path) },
+        icon('vault', 16),
+        h('span.recent-name', {}, baseName(path.replaceAll('\\', '/'))),
+        h('span.recent-path', {}, path),
+      ),
+    ),
   );
 }
 
@@ -61,9 +72,17 @@ function renderRecents(container, paths) {
  * @returns {HTMLElement} The empty state.
  */
 export function createEmptyState(actions) {
-  return h('div.empty-state', {},
+  return h(
+    'div.empty-state',
+    {},
     h('h2', {}, 'No file is open'),
-    ...actions.map((action) => h('button.empty-action', { type: 'button', onclick: action.run },
-      h('span', {}, action.label), action.keys ? h('kbd', {}, displayKeys(action.keys)) : null)),
+    ...actions.map((action) =>
+      h(
+        'button.empty-action',
+        { type: 'button', onclick: action.run },
+        h('span', {}, action.label),
+        action.keys ? h('kbd', {}, displayKeys(action.keys)) : null,
+      ),
+    ),
   );
 }

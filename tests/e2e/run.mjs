@@ -1,0 +1,431 @@
+/**
+ * @file End-to-end tests: drive the real JSON Glass binary through WebDriver.
+ *
+ * Usage: `npm run test:e2e` after `cargo build -p json-glass`. On Linux without a display
+ * the script re-runs itself under `xvfb-run`. Results go to stdout and to
+ * `reports/e2e/results.json`; screenshots go to `reports/e2e/`.
+ *
+ * Set `JSON_GLASS_BIN` to test another binary (for example a release build).
+ */
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { KEYS, Session, sleep, startDriver } from './webdriver.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const BINARY = process.env.JSON_GLASS_BIN ?? join(ROOT, 'target/debug', process.platform === 'win32' ? 'json-glass.exe' : 'json-glass');
+const REPORTS = join(ROOT, 'reports/e2e');
+
+/**
+ * Re-runs this script under a virtual display when Linux has none.
+ *
+ * @returns {void} Exits the process with the child's status when it re-ran.
+ */
+function ensureDisplay() {
+  if (process.platform !== 'linux' || process.env.DISPLAY || process.env.WAYLAND_DISPLAY) return;
+  const child = spawnSync('xvfb-run', ['-a', '-s', '-screen 0 1440x900x24', process.execPath, ...process.argv.slice(1)], { stdio: 'inherit' });
+  if (child.error) {
+    console.error('No display and xvfb-run is not available. Install xvfb or run inside a desktop session.');
+    process.exit(1);
+  }
+  process.exit(child.status ?? 1);
+}
+
+/** In-page snippets shared by the tests. */
+const page = {
+  rightBar: 'return document.querySelector(".sidebar.right").innerText',
+  editorText: 'return document.querySelector(".doc-source .editor-input").value',
+  selection: 'const i = document.querySelector(".doc-source .editor-input"); return i.value.slice(i.selectionStart, i.selectionEnd)',
+  statusBar: 'return document.querySelector(".status-bar").innerText',
+  tabs: 'return [...document.querySelectorAll(".tab")].map((t) => t.innerText.trim())',
+};
+
+/**
+ * Opens a file through the explorer, expanding its folder first when needed.
+ *
+ * @param {Session} session The WebDriver session.
+ * @param {string} path Vault-relative path of the file.
+ * @returns {Promise<void>} Resolves when the file's tab is active and analysed.
+ */
+async function openFromExplorer(session, path) {
+  const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  if (folder) {
+    await session.waitFor(
+      `folder ${folder}`,
+      `
+      const row = document.querySelector('.explorer-row[data-path="' + arguments[0] + '"]');
+      if (!row) return false;
+      if (row.getAttribute('aria-expanded') !== 'true') row.click();
+      return true;`,
+      [folder],
+    );
+  }
+  await session.click(`.explorer-row[data-path="${path}"]`);
+  await session.waitFor(
+    `${path} to be analysed`,
+    `
+    const tab = document.querySelector('.tab.active');
+    return tab && tab.dataset.path === arguments[0] && !document.querySelector('.status-line.pending')
+      && document.querySelectorAll('.status-line').length === 3;`,
+    [path],
+  );
+}
+
+/**
+ * Replaces the editor's whole text by typing, as a person would.
+ *
+ * @param {Session} session The WebDriver session.
+ * @param {string} text The text to type. Auto-closing brackets apply.
+ * @returns {Promise<void>} Resolves when the text was typed.
+ */
+async function retype(session, text) {
+  // Select-all is done in the page: WebKitWebDriver does not turn Ctrl+A into a selection.
+  await session.execute('const input = document.querySelector(".doc-source .editor-input"); input.focus(); input.select();');
+  // Delete first: typing a bracket over a selection wraps the selection instead of replacing it.
+  await session.type(KEYS.backspace + text);
+}
+
+/**
+ * Runs a command through the command palette.
+ *
+ * @param {Session} session The WebDriver session.
+ * @param {string} query Text that selects the command as the first match.
+ * @returns {Promise<void>} Resolves when the command was started.
+ */
+async function runCommand(session, query) {
+  await session.chord(KEYS.ctrl, 'p');
+  await session.waitFor('the palette', 'return Boolean(document.querySelector(".palette-input"))');
+  await session.type(query);
+  await session.type(KEYS.enter);
+  await session.waitFor('the palette to close', 'return !document.querySelector(".palette-overlay")');
+}
+
+/** The tests, in order. Each gets the session and the temporary vault's path. */
+const TESTS = [
+  [
+    'opens the vault named on the command line',
+    async (s) => {
+      const rows = await s.execute('return [...document.querySelectorAll(".explorer-row")].map((r) => r.dataset.path)');
+      assert.deepEqual(rows, ['data', 'linked-data', 'schemas']);
+      assert.equal(await s.execute('return document.querySelector(".welcome").hidden'), true);
+    },
+  ],
+  [
+    'reports located schema violations for an associated file',
+    async (s) => {
+      await openFromExplorer(s, 'data/broken.json');
+      const text = await s.execute(page.rightBar);
+      assert.match(text, /Problems \(5\)/);
+      assert.match(text, /5 errors/);
+      assert.match(text, /Property "nickname" is not allowed here/);
+      assert.equal(await s.execute('return document.querySelectorAll(".editor-dot.error").length'), 5);
+      assert.equal(await s.execute('return document.querySelectorAll(".editor-marks .mark.error").length'), 5);
+      await s.screenshotToDisk(join(REPORTS, '01-schema-errors.png'));
+    },
+  ],
+  [
+    'jumps from a problem to its place in the source',
+    async (s) => {
+      await s.click('.problem', 'France');
+      assert.equal(await s.execute(page.selection), '"France"');
+      assert.match(await s.execute(page.statusBar), /Ln 7, Col 16/);
+    },
+  ],
+  [
+    'accepts a valid file and resolves a relative $ref',
+    async (s) => {
+      await openFromExplorer(s, 'data/ada.json');
+      const text = await s.execute(page.rightBar);
+      assert.match(text, /No problems found/);
+      assert.match(text, /Valid · person\.schema\.json/);
+      assert.match(await s.execute(page.statusBar), /✓ Valid/);
+    },
+  ],
+  [
+    'uses the schema a file declares with $schema',
+    async (s) => {
+      await openFromExplorer(s, 'data/declared.json');
+      assert.match(await s.execute(page.rightBar), /Valid · From \$schema · address\.schema\.json/);
+    },
+  ],
+  [
+    'checks a schema file against its meta-schema',
+    async (s) => {
+      await openFromExplorer(s, 'schemas/person.schema.json');
+      assert.match(await s.execute(page.rightBar), /This file is a schema/);
+      assert.match(await s.execute(page.statusBar), /JSON Schema/);
+    },
+  ],
+  [
+    'validates JSON-LD offline with the bundled schema.org context',
+    async (s) => {
+      await openFromExplorer(s, 'linked-data/person.jsonld');
+      const text = await s.execute(page.rightBar);
+      assert.match(text, /Valid JSON-LD 1\.1/);
+      assert.match(text, /No problems found/);
+    },
+  ],
+  [
+    'warns about a term the @context does not define',
+    async (s) => {
+      await openFromExplorer(s, 'linked-data/typo.jsonld');
+      const text = await s.execute(page.rightBar);
+      assert.match(text, /1 warning/);
+      assert.match(text, /"hompage" is not defined by the @context/);
+      await s.screenshotToDisk(join(REPORTS, '02-json-ld-warning.png'));
+    },
+  ],
+  [
+    'explains a syntax error while typing and refuses to format',
+    async (s) => {
+      await openFromExplorer(s, 'data/ada.json');
+      await retype(s, '{"a": 1,}');
+      assert.equal(await s.execute(page.editorText), '{"a": 1,}');
+      await s.waitFor('the syntax problem', 'return document.querySelector(".sidebar.right").innerText.includes("Trailing commas are not allowed")');
+      assert.match(await s.execute(page.rightBar), /Not well-formed/);
+      assert.deepEqual(await s.execute(page.tabs), ['broken.json', 'ada.json', 'declared.json', 'person.schema.json', 'person.jsonld', 'typo.jsonld']);
+      assert.equal(await s.execute('return document.querySelector(".tab.active").classList.contains("dirty")'), true);
+      await s.chord(KEYS.shift, KEYS.alt, 'f');
+      await s.waitFor('the format error notice', 'return Boolean(document.querySelector(".toast.error"))');
+      assert.equal(await s.execute(page.editorText), '{"a": 1,}');
+    },
+  ],
+  [
+    'sorts keys, pretty prints losslessly and saves to disk',
+    async (s, vault) => {
+      await retype(s, '{"name":"Ada","email":"ada@example.org","age":36.0');
+      await runCommand(s, 'sort keys');
+      const expected = '{\n  "age": 36.0,\n  "email": "ada@example.org",\n  "name": "Ada"\n}\n';
+      await s.waitFor('the formatted text', `return document.querySelector(".doc-source .editor-input").value === arguments[0]`, [expected]);
+      await s.chord(KEYS.ctrl, 's');
+      await s.waitFor('the tab to be clean', 'return !document.querySelector(".tab.active").classList.contains("dirty")');
+      assert.equal(readFileSync(join(vault, 'data/ada.json'), 'utf8'), expected);
+      await s.waitFor(
+        'the schema error for 36.0 not being an integer to be absent',
+        'return document.querySelector(".sidebar.right").innerText.includes("No problems found")',
+      );
+    },
+  ],
+  [
+    'creates a new file from the keyboard',
+    async (s, vault) => {
+      await s.chord(KEYS.ctrl, 'n');
+      await s.waitFor('the name prompt', 'return Boolean(document.querySelector(".modal input"))');
+      await s.type('notes/todo');
+      await s.type(KEYS.enter);
+      await s.waitFor('the new tab', 'return document.querySelector(".tab.active")?.dataset.path === "notes/todo.json"');
+      assert.equal(existsSync(join(vault, 'notes/todo.json')), true);
+    },
+  ],
+  [
+    'searches the vault and opens a hit at its line',
+    async (s) => {
+      await s.chord(KEYS.ctrl, KEYS.shift, 'f');
+      await s.waitFor('the search field', 'return document.activeElement?.classList.contains("search-input")');
+      await s.type('babbage');
+      await s.click('.search-hit', 'Charles Babbage');
+      await s.waitFor('the hit to open', 'return document.querySelector(".tab.active")?.dataset.path === "linked-data/person.jsonld"');
+      assert.match(await s.execute(page.statusBar), /Ln 10, Col/);
+    },
+  ],
+  [
+    'shows the document as a tree and reveals a node in the source',
+    async (s) => {
+      await s.click('.mode-button', 'Split');
+      await s.waitFor('tree rows', 'return document.querySelectorAll(".doc-tree .tree-row").length > 5');
+      await s.execute('document.querySelector(\'.doc-tree .tree-row[data-pointer="/jobTitle"]\').click()');
+      assert.equal(await s.execute(page.selection), '"jobTitle": "Mathematician"');
+      await s.screenshotToDisk(join(REPORTS, '03-split-view.png'));
+    },
+  ],
+  [
+    'switches to the light theme from the command palette',
+    async (s) => {
+      await runCommand(s, 'light theme');
+      assert.equal(await s.execute('return document.documentElement.dataset.theme'), 'light');
+      await s.screenshotToDisk(join(REPORTS, '04-light-theme.png'));
+      await runCommand(s, 'light theme');
+      assert.equal(await s.execute('return document.documentElement.dataset.theme'), 'dark');
+    },
+  ],
+  [
+    'associates a schema through the picker and stores it in the vault settings',
+    async (s, vault) => {
+      await openFromExplorer(s, 'notes/todo.json');
+      await s.click('.status-actions .link-button', 'Choose schema');
+      await s.waitFor('the schema picker', 'return Boolean(document.querySelector(".palette-input"))');
+      await s.type('address');
+      await s.type(KEYS.enter);
+      await s.waitFor('the association to apply', 'return document.querySelector(".sidebar.right").innerText.includes("address.schema.json")');
+      assert.match(await s.execute(page.rightBar), /2 errors|1 error/);
+      const config = JSON.parse(readFileSync(join(vault, '.json-glass/config.json'), 'utf8'));
+      assert.deepEqual(config.schemas[0], { fileMatch: ['notes/todo.json'], schema: 'schemas/address.schema.json' });
+      await s.click('.status-actions .link-button', 'Remove');
+      await s.waitFor('the association to be removed', 'return document.querySelector(".sidebar.right").innerText.includes("No schema")');
+    },
+  ],
+  [
+    'warns about duplicate keys',
+    async (s) => {
+      await retype(s, '{"a": 1, "a": 2');
+      await s.waitFor('the duplicate key warning', 'return document.querySelector(".sidebar.right").innerText.includes("Duplicate key \\"a\\"")');
+      assert.equal(await s.execute('return document.querySelectorAll(".editor-marks .mark.warning").length'), 1);
+    },
+  ],
+  [
+    'asks before closing a tab with unsaved changes and can discard them',
+    async (s, vault) => {
+      await s.chord(KEYS.ctrl, 'w');
+      await s.waitFor('the unsaved changes dialog', 'return document.querySelector(".modal")?.innerText.includes("Unsaved changes")');
+      await s.click('.modal .button', 'Cancel');
+      assert.equal(await s.execute('return document.querySelector(".tab.active").dataset.path'), 'notes/todo.json');
+      await s.chord(KEYS.ctrl, 'w');
+      await s.click('.modal .button', "Don't save");
+      await s.waitFor('the tab to close', 'return !document.querySelector(\'.tab[data-path="notes/todo.json"]\')');
+      assert.equal(readFileSync(join(vault, 'notes/todo.json'), 'utf8'), '{\n  \n}\n');
+    },
+  ],
+  [
+    'renames and deletes a file from the explorer menu',
+    async (s, vault) => {
+      const openMenuOn = (path) =>
+        s.execute(
+          `
+      const row = document.querySelector('.explorer-row[data-path="' + arguments[0] + '"]');
+      const box = row.getBoundingClientRect();
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + 5 }));`,
+          [path],
+        );
+      await openMenuOn('notes/todo.json');
+      await s.click('.menu-item', 'Rename');
+      await s.waitFor('the rename prompt', 'return document.querySelector(".modal input")?.value === "todo.json"');
+      await s.type('done.json');
+      await s.type(KEYS.enter);
+      await s.waitFor('the renamed row', 'return Boolean(document.querySelector(\'.explorer-row[data-path="notes/done.json"]\'))');
+      assert.equal(existsSync(join(vault, 'notes/done.json')), true);
+      assert.equal(existsSync(join(vault, 'notes/todo.json')), false);
+      await openMenuOn('notes/done.json');
+      await s.click('.menu-item', 'Delete');
+      await s.click('.modal .button.danger', 'Delete');
+      await s.waitFor('the row to disappear', 'return !document.querySelector(\'.explorer-row[data-path="notes/done.json"]\')');
+      assert.equal(existsSync(join(vault, 'notes/done.json')), false);
+    },
+  ],
+  [
+    'opens a file with the quick switcher',
+    async (s) => {
+      await s.chord(KEYS.ctrl, 'o');
+      await s.waitFor('the quick switcher', 'return Boolean(document.querySelector(".palette-input"))');
+      await s.type('brok');
+      await s.type(KEYS.enter);
+      await s.waitFor('the file to open', 'return document.querySelector(".tab.active")?.dataset.path === "data/broken.json"');
+    },
+  ],
+  [
+    'shows an outline that navigates the source',
+    async (s) => {
+      await s.click('.side-tab', 'Outline');
+      await s.waitFor('outline rows', 'return document.querySelectorAll(".outline .tree-row").length >= 6');
+      await s.execute('document.querySelector(\'.outline .tree-row[data-pointer="/age"]\').click()');
+      assert.equal(await s.execute(page.selection), '"age": -4');
+      await s.click('.side-tab', 'Problems');
+    },
+  ],
+  [
+    'applies settings immediately',
+    async (s) => {
+      await s.chord(KEYS.ctrl, ',');
+      await s.waitFor('the settings dialog', 'return Boolean(document.querySelector("#setting-font-size"))');
+      await s.execute('const select = document.querySelector("#setting-font-size"); select.value = "18"; select.dispatchEvent(new Event("change"));');
+      assert.equal(await s.execute('return getComputedStyle(document.querySelector(".doc-source .editor")).getPropertyValue("--editor-font-size")'), '18px');
+      await s.execute('const select = document.querySelector("#setting-font-size"); select.value = "14"; select.dispatchEvent(new Event("change"));');
+      await s.click('.modal .button', 'Done');
+    },
+  ],
+  [
+    'refuses file access outside the vault and unknown vault paths',
+    async (s) => {
+      const attempt = `
+      const done = arguments[arguments.length - 1];
+      window.__TAURI__.core.invoke(arguments[0], arguments[1]).then(() => done('allowed'), (error) => done(String(error)));`;
+      const call = (command, args) =>
+        s.execute(
+          `return new Promise((resolve) => { const arguments_ = [${JSON.stringify(command)}, ${JSON.stringify(args)}, resolve]; (function () { ${attempt} }).apply(null, arguments_); })`,
+        );
+      assert.match(await call('read_file', { path: '../outside.json' }), /outside the vault/);
+      assert.match(await call('write_file', { path: '/tmp/evil.json', text: '{}' }), /outside the vault/);
+      assert.match(await call('open_recent', { path: '/' }), /not a recent vault/);
+    },
+  ],
+];
+
+/**
+ * Runs every test against one application session.
+ *
+ * @param {Session} session The WebDriver session.
+ * @param {string} vault Path of the temporary vault.
+ * @returns {Promise<Array<{name: string, ok: boolean, error?: string, ms: number}>>} One result per test.
+ */
+async function runTests(session, vault) {
+  const results = [];
+  for (const [name, test] of TESTS) {
+    const started = Date.now();
+    try {
+      await test(session, vault);
+      results.push({ name, ok: true, ms: Date.now() - started });
+      console.log(`ok ${results.length} - ${name}`);
+    } catch (error) {
+      results.push({ name, ok: false, error: String(error?.message ?? error), ms: Date.now() - started });
+      console.log(`not ok ${results.length} - ${name}\n  ${String(error?.stack ?? error).replaceAll('\n', '\n  ')}`);
+      await session
+        .screenshotToDisk(join(REPORTS, `failure-${results.length}.png`))
+        .catch((shotError) => console.error('Screenshot failed:', shotError.message));
+    }
+  }
+  return results;
+}
+
+/**
+ * Prepares a vault, starts the driver and the application, runs the tests and cleans up.
+ *
+ * @returns {Promise<number>} The process exit code: 0 when every test passed.
+ */
+async function main() {
+  if (!existsSync(BINARY)) {
+    console.error(`Application binary not found at ${BINARY}. Build it first: cargo build -p json-glass`);
+    return 1;
+  }
+  mkdirSync(REPORTS, { recursive: true });
+  const vault = mkdtempSync(join(tmpdir(), 'json-glass-e2e-'));
+  cpSync(join(ROOT, 'examples/sample-vault'), vault, { recursive: true });
+  const driver = await startDriver();
+  let results;
+  try {
+    const session = await Session.open(BINARY, [vault]);
+    try {
+      await session.waitFor('the application to start', 'return document.body.dataset.ready === "true"');
+      results = await runTests(session, vault);
+    } finally {
+      await session.close().catch((error) => console.error('Closing the session failed:', error.message));
+    }
+  } finally {
+    driver.kill();
+    rmSync(vault, { recursive: true, force: true });
+  }
+  const failed = results.filter((result) => !result.ok).length;
+  writeFileSync(
+    join(REPORTS, 'results.json'),
+    `${JSON.stringify({ finishedAt: new Date().toISOString(), binary: BINARY, passed: results.length - failed, failed, results }, null, 2)}\n`,
+  );
+  console.log(`\n# e2e: ${results.length - failed} passed, ${failed} failed (${TESTS.length} total). Report: reports/e2e/results.json`);
+  await sleep(100);
+  return failed === 0 && results.length === TESTS.length ? 0 : 1;
+}
+
+ensureDisplay();
+process.exit(await main());

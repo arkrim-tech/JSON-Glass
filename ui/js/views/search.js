@@ -39,7 +39,14 @@ export function createSearchPanel() {
     input.value = '';
     results.replaceChildren();
   });
-  const element = h('section.panel.search.hidden', { 'aria-label': 'Search' }, h('header.panel-header', {}, h('div.panel-title', {}, 'Search')), h('div.search-box', {}, input), summary, results);
+  const element = h(
+    'section.panel.search.hidden',
+    { 'aria-label': 'Search' },
+    h('header.panel-header', {}, h('div.panel-title', {}, 'Search')),
+    h('div.search-box', {}, input),
+    summary,
+    results,
+  );
   return { element, focus: () => input.focus() };
 }
 
@@ -57,14 +64,26 @@ function renderHits(results, summary, hits) {
     if (!files.has(hit.path)) files.set(hit.path, []);
     files.get(hit.path).push(hit);
   }
-  summary.textContent = hits.length === 0 ? 'No matches.' : `${hits.length}${hits.length >= 500 ? '+' : ''} match${hits.length === 1 ? '' : 'es'} in ${files.size} file${files.size === 1 ? '' : 's'}`;
-  results.replaceChildren(...[...files].flatMap(([path, fileHits]) => [
-    h('div.search-file', { title: path }, path),
-    ...fileHits.map((hit) => h('div.search-hit', {
-      role: 'listitem',
-      tabIndex: 0,
-      onclick: () => openFile(hit.path, hit),
-      onkeydown: (event) => event.key === 'Enter' && openFile(hit.path, hit),
-    }, h('span.search-line', {}, String(hit.line)), h('span.search-preview', {}, hit.preview))),
-  ]));
+  summary.textContent =
+    hits.length === 0
+      ? 'No matches.'
+      : `${hits.length}${hits.length >= 500 ? '+' : ''} match${hits.length === 1 ? '' : 'es'} in ${files.size} file${files.size === 1 ? '' : 's'}`;
+  results.replaceChildren(
+    ...[...files].flatMap(([path, fileHits]) => [
+      h('div.search-file', { title: path }, path),
+      ...fileHits.map((hit) =>
+        h(
+          'div.search-hit',
+          {
+            role: 'listitem',
+            tabIndex: 0,
+            onclick: () => openFile(hit.path, hit),
+            onkeydown: (event) => event.key === 'Enter' && openFile(hit.path, hit),
+          },
+          h('span.search-line', {}, String(hit.line)),
+          h('span.search-preview', {}, hit.preview),
+        ),
+      ),
+    ]),
+  );
 }

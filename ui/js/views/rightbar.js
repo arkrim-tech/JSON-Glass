@@ -48,8 +48,13 @@ export function createRightBar(actions) {
   bus.on('text', (doc) => doc === state.active && renderOutlineSoon());
   bus.on('show-problems', () => select(false));
   renderAll();
-  return h('aside.sidebar.right', { 'aria-label': 'Validation and outline' },
-    h('div.side-tabs', { role: 'tablist' }, problemsTab, outlineTab), problemsPane, outlinePane);
+  return h(
+    'aside.sidebar.right',
+    { 'aria-label': 'Validation and outline' },
+    h('div.side-tabs', { role: 'tablist' }, problemsTab, outlineTab),
+    problemsPane,
+    outlinePane,
+  );
 }
 
 /**
@@ -105,11 +110,7 @@ function renderStatus(card, actions) {
   const analysis = doc.analysis;
   if (!analysis) return card.replaceChildren(statusLine('pending', 'Checking…', ''));
   const syntax = analysis.validJson ? describeCounts(countBySource(analysis, 'syntax'), 'Well-formed') : { tone: 'error', text: 'Not well-formed' };
-  card.replaceChildren(
-    statusLine(syntax.tone, 'JSON', syntax.text),
-    schemaLine(analysis, actions),
-    jsonLdLine(analysis),
-  );
+  card.replaceChildren(statusLine(syntax.tone, 'JSON', syntax.text), schemaLine(analysis, actions), jsonLdLine(analysis));
 }
 
 /**
@@ -127,12 +128,17 @@ function schemaLine(analysis, actions) {
   }
   const { origin, label, path } = analysis.schema;
   const counts = describeCounts(countBySource(analysis, 'schema'), 'Valid');
-  const name = path ? h('button.link-button', { type: 'button', title: `Open ${path}`, onclick: () => openFile(path) }, baseName(path)) : h('span', { title: label }, 'meta-schema');
+  const name = path
+    ? h('button.link-button', { type: 'button', title: `Open ${path}`, onclick: () => openFile(path) }, baseName(path))
+    : h('span', { title: label }, 'meta-schema');
   const how = { 'meta-schema': 'This file is a schema · ', declared: 'From $schema · ', associated: '' }[origin];
   const detail = h('span', {}, `${counts.text} · ${how}`, name);
-  const buttons = origin === 'associated'
-    ? [choose, h('button.link-button', { type: 'button', onclick: actions.removeSchema }, 'Remove')]
-    : origin === 'meta-schema' ? [] : [choose];
+  const buttons =
+    origin === 'associated'
+      ? [choose, h('button.link-button', { type: 'button', onclick: actions.removeSchema }, 'Remove')]
+      : origin === 'meta-schema'
+        ? []
+        : [choose];
   return statusLine(counts.tone, 'JSON Schema', detail, ...buttons);
 }
 
@@ -176,9 +182,13 @@ function renderProblems(list, tab) {
 function problemRow(doc, problem) {
   const where = problem.start ? `Ln ${problem.start.line}, Col ${problem.start.column}` : 'Whole document';
   const go = () => goToProblem(doc, problem);
-  return h(`div.problem.${problem.severity}`, { role: 'listitem', tabIndex: 0, onclick: go, onkeydown: (event) => event.key === 'Enter' && go() },
+  return h(
+    `div.problem.${problem.severity}`,
+    { role: 'listitem', tabIndex: 0, onclick: go, onkeydown: (event) => event.key === 'Enter' && go() },
     icon(problem.severity === 'info' ? 'info' : problem.severity, 15),
-    h('div.problem-text', {},
+    h(
+      'div.problem-text',
+      {},
       h('div.problem-message', {}, problem.message),
       h('div.problem-meta', {}, `${where} · ${problem.code}${problem.pointer ? ` · ${problem.pointer}` : ''}`),
     ),

@@ -15,14 +15,13 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test:unit": "node --test --experimental-test-coverage \"tests/unit/*.test.js\"",
-    "test:ui": "playwright test --trace off",
+    "test:unit": "node --test tests/unit/*.test.js",
     "test:e2e": "node tests/e2e/run.mjs",
-    "test": "npm run test:unit && npm run test:ui"
+    "test": "bash scripts/pre-commit.sh",
+    "test:full": "FULL=1 bash scripts/pre-commit.sh"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "1.63.0",
     "@tauri-apps/cli": "^2.13.0",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",

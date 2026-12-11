@@ -37,7 +37,9 @@ export async function showVault(info) {
  */
 export async function confirmDiscardAll() {
   if (!state.docs.some((doc) => doc.dirty)) return true;
-  const save = await confirmDialog('Unsaved changes', 'Save all changes before continuing? Choosing Cancel keeps everything open.', { confirmLabel: 'Save all' });
+  const save = await confirmDialog('Unsaved changes', 'Save all changes before continuing? Choosing Cancel keeps everything open.', {
+    confirmLabel: 'Save all',
+  });
   return save ? saveAll() : false;
 }
 
@@ -158,7 +160,11 @@ export async function createFileIn(folder = '') {
  * @returns {Promise<void>} Resolves when the folder exists or the prompt was cancelled.
  */
 export async function createFolderIn(folder = '') {
-  const name = await promptDialog('New folder', { label: folder ? `Folder name in ${folder}/` : 'Folder name', confirmLabel: 'Create', validate: validateEntryName });
+  const name = await promptDialog('New folder', {
+    label: folder ? `Folder name in ${folder}/` : 'Folder name',
+    confirmLabel: 'Create',
+    validate: validateEntryName,
+  });
   if (!name) return;
   try {
     await host.createDir(joinPath(folder, name));
