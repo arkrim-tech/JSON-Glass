@@ -211,12 +211,21 @@ fn undefined_term(term: &str) -> Problem {
 ///
 /// Expansion turns every defined term into an IRI or blank node identifier, both of which
 /// contain `:`. A surviving key without one is a term nothing defines.
+///
+/// A JSON literal (a value object typed `@json`) is opaque data, not JSON-LD, so its
+/// contents are not searched.
 fn collect_undefined_terms(value: &JsonValue, undefined: &mut BTreeSet<String>) {
     let mut stack = vec![value];
     while let Some(value) = stack.pop() {
         match value {
             JsonValue::Array(items) => stack.extend(items.iter()),
             JsonValue::Object(object) => {
+                let json_literal = object.entries().iter().any(|(key, child)| {
+                    key.as_str() == "@type" && matches!(child, JsonValue::String(s) if s.as_str() == "@json")
+                });
+                if json_literal {
+                    continue;
+                }
                 for (key, child) in object.entries() {
                     let key = key.as_str();
                     if !key.starts_with('@') && !key.contains(':') {
@@ -284,6 +293,13 @@ mod tests {
             ]
         );
         assert!(problems.iter().all(|p| p.severity == Severity::Warning));
+    }
+
+    #[test]
+    fn keys_inside_json_literals_are_not_undefined_terms() {
+        let text = r#"{"@context":{"data":{"@id":"http://example.org/data","@type":"@json"}},"data":{"plain":1,"nested":[{"deep":true}]},"typo":2}"#;
+        let pointers: Vec<_> = check(text).iter().map(|p| p.pointer.clone().unwrap()).collect();
+        assert_eq!(pointers, ["/typo"]);
     }
 
     #[test]
