@@ -74,8 +74,10 @@ map its URL to that copy in the vault configuration below.
 ## Vault configuration
 
 Schema associations and URL mappings live in `.json-glass/config.json` inside the vault, so they
-travel with the folder. The app writes this file when you associate a schema; you can also edit
-it by hand.
+travel with the folder. Manage them in **Vault settings** (command palette: _Vault settings_, or
+the _Vault settings…_ button in Settings): add, edit, reorder and remove schema associations,
+and map remote URLs to local copies. The dialog checks each row before it saves. _Edit
+config.json_ opens the file itself; saving it from the editor applies the change at once.
 
 ```json
 {
@@ -88,7 +90,13 @@ it by hand.
 
 - `schemas`: the first rule whose `fileMatch` glob matches a file's vault-relative path wins.
   `*` matches within one folder and `**` matches across folders.
-- `contexts`: maps a remote context or schema URL to a file in the vault.
+- `contexts`: maps a remote context or schema URL to a file in the vault. A document whose
+  `@context` (or `$schema`) names a mapped URL is checked against the local copy; nothing is
+  compared with what the URL serves.
+
+When a document names a remote context that is neither bundled nor mapped, JSON-LD validation is
+skipped with a warning. The Problems panel shows the URL with _Map to a vault file…_, which saves
+the mapping in one step. A declared `$schema` URL that is not in the vault gets the same button.
 
 [`examples/sample-vault`](./examples/sample-vault) is a small vault to try: it contains valid and
 invalid files for both JSON Schema and JSON-LD.

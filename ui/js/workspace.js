@@ -8,6 +8,7 @@
  * - `analysis` a document's analysis arrived (detail: the doc)
  * - `cursor`   the caret moved (detail: `{doc, cursor}`)
  * - `mode`     a document's view mode changed (detail: the doc)
+ * - `saved`    a document was written to disk (detail: the doc)
  */
 
 import { host } from './backend.js';
@@ -201,6 +202,7 @@ export async function saveDoc(doc) {
   }
   doc.savedText = text;
   setDirty(doc, doc.editor.value !== text);
+  bus.emit('saved', doc);
   // Other open documents may validate against this file (a schema or a context).
   for (const other of state.docs) if (other !== doc) requestAnalysis(other);
   return true;

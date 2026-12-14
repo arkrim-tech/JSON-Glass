@@ -10,6 +10,7 @@
 import { host } from './backend.js';
 import { baseName, dirName } from './dom.js';
 import { bus, state } from './state.js';
+import { withContextMapping } from './vaultconfig.js';
 import { confirmDialog, promptDialog } from './widgets/modal.js';
 import { notify, notifyError } from './widgets/toast.js';
 import { findDoc, openFile, reanalyseAll, removeAllDocs, removeDoc, renameOpenPaths, saveAll } from './workspace.js';
@@ -214,6 +215,61 @@ export async function deleteEntry(path, isDir) {
   } catch (error) {
     notifyError(`Deleting the ${what}`, error);
   }
+}
+
+/** Vault path of the settings file the host reads (`VaultConfig::path` in the core). */
+export const CONFIG_PATH = '.json-glass/config.json';
+
+/**
+ * Replaces the vault settings on disk and re-validates every open document.
+ *
+ * @param {import('./vaultconfig.js').VaultConfig} config The complete new settings.
+ * @param {string} done Confirmation shown when the settings were saved.
+ * @returns {Promise<boolean>} `true` when the host saved them; on refusal the reason is shown.
+ */
+export async function saveConfig(config, done) {
+  try {
+    state.config = await host.saveConfig(config);
+  } catch (error) {
+    notifyError('Saving the vault settings', error);
+    return false;
+  }
+  bus.emit('config');
+  reanalyseAll();
+  notify(done, 'success');
+  return true;
+}
+
+/**
+ * Maps a remote context or schema URL to a vault file, keeping every other setting.
+ *
+ * @param {string} url The remote URL a document refers to.
+ * @param {string} path Vault path of the local copy.
+ * @returns {Promise<boolean>} `true` when the mapping was saved.
+ */
+export function mapContext(url, path) {
+  return saveConfig(withContextMapping(state.config, url, path), `${url} now loads from ${path}.`);
+}
+
+/**
+ * Re-reads the vault settings after the settings file itself was saved from the editor,
+ * so hand edits apply without reopening the vault.
+ *
+ * @returns {void}
+ */
+export function reloadConfigOnSave() {
+  bus.on('saved', async (doc) => {
+    if (doc.path !== CONFIG_PATH) return;
+    try {
+      const warning = await host.reloadConfig();
+      if (warning) notify(warning, 'error');
+    } catch (error) {
+      notifyError('Reloading the vault settings', error);
+      return;
+    }
+    await refreshConfig();
+    reanalyseAll();
+  });
 }
 
 /**

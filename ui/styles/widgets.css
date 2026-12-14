@@ -354,3 +354,101 @@
 .toast.error {
   border-left-color: var(--error);
 }
+
+/* Vault settings dialog */
+
+.modal.modal-vault {
+  width: min(760px, 94vw);
+}
+
+.vault-settings h3 {
+  margin: 16px 0 2px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.vault-settings code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+.vault-settings .section-help,
+.config-empty {
+  color: var(--text-faint);
+}
+
+.config-rows {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.config-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.config-fields {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.config-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.config-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.config-field .text-input,
+.config-field .select {
+  width: 100%;
+}
+
+.config-field [aria-invalid='true'],
+.file-picker.missing {
+  border-color: var(--warning);
+}
+
+.config-field [aria-invalid='true'] {
+  border-color: var(--error);
+}
+
+.config-buttons {
+  display: flex;
+  gap: 2px;
+  padding-top: 20px;
+}
+
+.icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.icon-button.up svg {
+  transform: rotate(-90deg);
+}
+
+.icon-button.down svg {
+  transform: rotate(90deg);
+}
+
+.config-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0 4px;
+}

@@ -65,6 +65,7 @@ export const host = {
   formatText: (text, style) => invoke('format_text', { text, style }),
   vaultConfig: () => invoke('vault_config'),
   associateSchema: (path, schema) => invoke('associate_schema', { path, schema }),
+  saveConfig: (config) => invoke('save_config', { config }),
   reloadConfig: () => invoke('reload_config'),
   setDirty: (dirty) => invoke('set_dirty', { dirty }),
   closeWindow: () => invoke('close_window'),

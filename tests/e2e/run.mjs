@@ -348,6 +348,55 @@ const TESTS = [
     },
   ],
   [
+    'warns about an unmapped remote context and maps it to a vault file from the panel',
+    async (s, vault) => {
+      writeFileSync(join(vault, 'linked-data/remote.jsonld'), '{\n  "@context": "https://example.org/ns/people/v1",\n  "name": "Ada"\n}\n');
+      writeFileSync(join(vault, 'linked-data/people.context.jsonld'), '{ "@context": { "name": "http://xmlns.com/foaf/0.1/name" } }\n');
+      await runCommand(s, 'refresh file list');
+      await openFromExplorer(s, 'linked-data/remote.jsonld');
+      const text = await s.execute(page.rightBar);
+      assert.match(text, /Skipped: the context is not available offline/);
+      assert.match(text, /https:\/\/example\.org\/ns\/people\/v1/);
+      assert.match(text, /json-ld\/context-unavailable/);
+      await s.screenshotToDisk(join(REPORTS, '04-unmapped-context.png'));
+      await s.click('.status-line .link-button', 'Map to a vault file');
+      await s.waitFor('the file picker', 'return Boolean(document.querySelector(".palette-input"))');
+      await s.type('people.context');
+      await s.type(KEYS.enter);
+      await s.waitFor('the context to validate', 'return document.querySelector(".sidebar.right").innerText.includes("Valid JSON-LD 1.1")');
+      const config = JSON.parse(readFileSync(join(vault, '.json-glass/config.json'), 'utf8'));
+      assert.equal(config.contexts['https://example.org/ns/people/v1'], 'linked-data/people.context.jsonld');
+      assert.equal(config.schemas.length, 1, 'the schema association is kept');
+    },
+  ],
+  [
+    'edits schema associations and URL mappings in the vault settings dialog',
+    async (s, vault) => {
+      await runCommand(s, 'vault settings');
+      await s.waitFor('the vault settings dialog', 'return Boolean(document.querySelector(".vault-settings .config-row"))');
+      await s.click('.config-add', 'Add URL mapping');
+      await s.click('.modal .button', 'Save');
+      await s.waitFor('the URL error', 'return document.querySelector(".vault-settings")?.innerText.includes("Enter an absolute URL")');
+      await s.execute('document.querySelectorAll(\'.config-row[data-section="contexts"] [aria-label="Remove"]\').forEach((b) => b.click())');
+      await s.click('.config-add', 'Add schema association');
+      await s.execute(`
+        const select = document.querySelector('.config-row[data-section="schemas"][data-index="1"] select');
+        select.value = 'schemas/person.schema.json';
+        select.dispatchEvent(new Event('change'));`);
+      assert.equal(
+        await s.execute('return document.querySelector(\'.config-row[data-section="schemas"][data-index="1"] input\').value'),
+        'linked-data/remote.jsonld',
+      );
+      await s.click('.modal .button', 'Save');
+      await s.waitFor('the dialog to close', 'return !document.querySelector(".modal")');
+      const config = JSON.parse(readFileSync(join(vault, '.json-glass/config.json'), 'utf8'));
+      assert.deepEqual(config.contexts, {});
+      assert.deepEqual(config.schemas[1], { fileMatch: ['linked-data/remote.jsonld'], schema: 'schemas/person.schema.json' });
+      await s.waitFor('the context warning to return', 'return document.querySelector(".sidebar.right").innerText.includes("not available offline")');
+      assert.match(await s.execute(page.rightBar), /errors? · person\.schema\.json/, 'the new association applies');
+    },
+  ],
+  [
     'refuses file access outside the vault and unknown vault paths',
     async (s) => {
       const attempt = `

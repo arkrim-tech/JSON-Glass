@@ -119,6 +119,7 @@ fn unavailable_problem(load: &JsonLdLoadError) -> Problem {
         load.target, load.cause
     );
     Problem::new(Severity::Warning, Source::JsonLd, "json-ld/context-unavailable", message)
+        .about(load.target.as_str())
 }
 
 /// Builds the error for a document that violates JSON-LD 1.1.
@@ -331,6 +332,7 @@ mod tests {
         assert_eq!(problems[0].code, "json-ld/context-unavailable");
         assert_eq!(problems[0].pointer.as_deref(), Some("/@context"));
         assert!(problems[0].message.contains("https://example.org/ctx.jsonld"));
+        assert_eq!(problems[0].resource.as_deref(), Some("https://example.org/ctx.jsonld"));
     }
 
     #[test]

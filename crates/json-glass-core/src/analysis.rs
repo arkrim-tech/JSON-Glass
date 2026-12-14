@@ -60,6 +60,25 @@ impl VaultConfig {
         }
     }
 
+    /// Checks that every rule and mapping can be used, before the settings are saved.
+    ///
+    /// Each schema rule needs at least one pattern and a schema path; each mapping needs an
+    /// absolute URL and a file. Paths must be vault-relative. Files are not required to exist:
+    /// a missing one is reported when a document is validated.
+    ///
+    /// # Errors
+    ///
+    /// Returns one sentence per unusable entry, joined by spaces.
+    pub fn validate(&self) -> Result<(), String> {
+        let rule_errors = self.schemas.iter().enumerate().flat_map(|(i, rule)| rule_errors(i + 1, rule));
+        let context_errors = self.contexts.iter().flat_map(|(url, path)| context_errors(url, path));
+        let mut errors: Vec<String> = rule_errors.collect();
+        let mut sorted_context_errors: Vec<String> = context_errors.collect();
+        sorted_context_errors.sort();
+        errors.extend(sorted_context_errors);
+        if errors.is_empty() { Ok(()) } else { Err(errors.join(" ")) }
+    }
+
     /// Writes the settings to disk.
     ///
     /// # Errors
@@ -88,6 +107,43 @@ impl VaultConfig {
     pub fn dissociate(&mut self, path: &str) {
         self.schemas.retain(|rule| rule.file_match != [path.to_owned()]);
     }
+}
+
+/// Describes what makes schema rule number `number` (1-based) unusable.
+fn rule_errors(number: usize, rule: &SchemaRule) -> Vec<String> {
+    let mut errors = Vec::new();
+    if rule.file_match.is_empty() || rule.file_match.iter().any(|p| p.trim().is_empty()) {
+        errors.push(format!("Schema rule {number} needs at least one file pattern and no empty ones."));
+    }
+    if let Some(problem) = path_error(&rule.schema) {
+        errors.push(format!("Schema rule {number}: {problem}"));
+    }
+    errors
+}
+
+/// Describes what makes the mapping of `url` to `path` unusable.
+fn context_errors(url: &str, path: &str) -> Vec<String> {
+    let mut errors = Vec::new();
+    if !url.contains("://") || url.trim() != url {
+        errors
+            .push(format!("\"{url}\" is not an absolute URL; mappings are for remote contexts and schemas."));
+    }
+    if let Some(problem) = path_error(path) {
+        errors.push(format!("The mapping for {url}: {problem}"));
+    }
+    errors
+}
+
+/// Returns why `path` is not a usable vault-relative file path, or `None` when it is.
+fn path_error(path: &str) -> Option<String> {
+    if path.trim().is_empty() {
+        return Some("choose a file.".to_owned());
+    }
+    let climbs = path.split(['/', '\\']).any(|segment| segment == "..");
+    if path.starts_with(['/', '\\']) || path.contains(':') || climbs {
+        return Some(format!("\"{path}\" must be a path inside the vault, such as schemas/person.json."));
+    }
+    None
 }
 
 /// Serves documents to the validators from the vault only. Never touches the network.
@@ -273,7 +329,8 @@ fn resolve_declared(path: &str, reference: &str, fetch: &VaultFetch) -> Result<O
         let message = format!(
             "This file declares the schema {reference}, which is not in the vault. JSON Glass works offline, so the file was not validated against it. Save the schema in the vault (its $id is matched automatically) or associate a schema with this file."
         );
-        Box::new(Problem::new(Severity::Info, Source::Schema, "schema/not-available", message).at("/$schema"))
+        let problem = Problem::new(Severity::Info, Source::Schema, "schema/not-available", message);
+        Box::new(problem.at("/$schema").about(reference))
     })
 }
 
@@ -367,6 +424,16 @@ mod tests {
         let analysis = analyze(&vault, &config, "x.json", r#"{"$schema":"https://nowhere.example/s.json"}"#);
         assert_eq!(codes(&analysis), [("schema/not-available", 0)]);
         assert_eq!(analysis.problems[0].severity, Severity::Info);
+        assert_eq!(analysis.problems[0].resource.as_deref(), Some("https://nowhere.example/s.json"));
+    }
+
+    #[test]
+    fn a_declared_schema_url_can_be_mapped_like_a_context() {
+        let (_dir, vault, mut config) = sample();
+        config.contexts.insert("https://nowhere.example/s.json".into(), "schemas/person.schema.json".into());
+        let analysis = analyze(&vault, &config, "x.json", r#"{"$schema":"https://nowhere.example/s.json"}"#);
+        assert_eq!(codes(&analysis), [("schema/required", 1)]);
+        assert_eq!(analysis.schema.unwrap().path.as_deref(), Some("schemas/person.schema.json"));
     }
 
     #[test]
@@ -395,6 +462,50 @@ mod tests {
         assert_eq!(codes(&analysis), [("json-ld/undefined-term", 4)]);
         assert!(!analyze(&vault, &config, "plain.json", "{}").json_ld);
         assert!(analyze(&vault, &config, "plain.jsonld", "{}").json_ld);
+    }
+
+    #[test]
+    fn unmapped_remote_context_warns_and_names_the_url() {
+        let (_dir, vault, mut config) = sample();
+        config.contexts.clear();
+        let text = r#"{"@context":"https://example.org/ctx","name":"Ada"}"#;
+        let analysis = analyze(&vault, &config, "doc.json", text);
+        assert_eq!(codes(&analysis), [("json-ld/context-unavailable", 1)]);
+        let problem = &analysis.problems[0];
+        assert_eq!(problem.severity, Severity::Warning);
+        assert_eq!(problem.resource.as_deref(), Some("https://example.org/ctx"));
+        assert!(problem.message.contains("\"contexts\" in .json-glass/config.json"));
+    }
+
+    #[test]
+    fn mapping_to_a_missing_file_also_names_the_url() {
+        let (_dir, vault, mut config) = sample();
+        config.contexts.insert("https://example.org/ctx".into(), "schemas/gone.jsonld".into());
+        let text = r#"{"@context":"https://example.org/ctx","name":"Ada"}"#;
+        let analysis = analyze(&vault, &config, "doc.json", text);
+        assert_eq!(analysis.problems[0].code, "json-ld/context-unavailable");
+        assert_eq!(analysis.problems[0].resource.as_deref(), Some("https://example.org/ctx"));
+    }
+
+    #[test]
+    fn usable_settings_validate() {
+        let (_dir, _vault, config) = sample();
+        assert_eq!(config.validate(), Ok(()));
+        assert_eq!(VaultConfig::default().validate(), Ok(()));
+    }
+
+    #[test]
+    fn unusable_settings_are_refused_with_reasons() {
+        let mut config = VaultConfig::default();
+        config.schemas.push(SchemaRule { file_match: vec![], schema: "s.json".into() });
+        config.schemas.push(SchemaRule { file_match: vec!["*.json".into()], schema: "../out.json".into() });
+        config.contexts.insert("ctx.jsonld".into(), "ctx.jsonld".into());
+        config.contexts.insert("https://example.org/a".into(), String::new());
+        let error = config.validate().unwrap_err();
+        assert!(error.contains("Schema rule 1 needs at least one file pattern"), "{error}");
+        assert!(error.contains("Schema rule 2: \"../out.json\" must be a path inside the vault"), "{error}");
+        assert!(error.contains("\"ctx.jsonld\" is not an absolute URL"), "{error}");
+        assert!(error.contains("The mapping for https://example.org/a: choose a file."), "{error}");
     }
 
     #[test]

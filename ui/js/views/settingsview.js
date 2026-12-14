@@ -5,7 +5,9 @@
 import { host } from '../backend.js';
 import { h } from '../dom.js';
 import { settings, updateSettings } from '../settings.js';
+import { state } from '../state.js';
 import { openModal } from '../widgets/modal.js';
+import { openVaultSettings } from './vaultsettings.js';
 
 /**
  * Builds one labelled row of the settings dialog.
@@ -55,6 +57,9 @@ function toggleFor(key) {
 
 /**
  * Opens the settings dialog. Changes apply immediately.
+ *
+ * With a vault open, a button leads on to the vault settings (schemas and contexts), which
+ * are stored in the vault rather than with the app.
  *
  * @returns {Promise<void>} Resolves when the dialog closes.
  */
@@ -108,7 +113,14 @@ export async function openSettings() {
       ]),
     ),
   );
-  await openModal({ title: 'Settings', body, className: 'modal-wide', buttons: [{ label: 'Done', value: true, primary: true }] });
+  const vaultButton = state.vault ? [{ label: 'Vault settings…', value: 'vault' }] : [];
+  const result = await openModal({
+    title: 'Settings',
+    body,
+    className: 'modal-wide',
+    buttons: [...vaultButton, { label: 'Done', value: true, primary: true }],
+  });
+  if (result === 'vault') await openVaultSettings();
 }
 
 /**

@@ -10,10 +10,21 @@ All notable changes to JSON Glass are recorded here. The format follows
 
 - A release workflow builds Linux, Windows and macOS installers into a draft GitHub release.
 - `npm run build:windows` cross-builds the Windows installer from Linux.
+- Vault settings dialog to add, edit, reorder and remove schema associations and remote URL
+  mappings, with per-row checks before saving.
+- The Problems panel names a remote context or `$schema` URL that is not available offline and
+  offers to map it to a vault file.
 
 ### Changed
 
+- The host refuses vault settings with empty patterns, relative mapping URLs or paths outside
+  the vault.
 - The host library is built as a Rust library only; the mobile library types are gone.
+
+### Fixed
+
+- Saving `.json-glass/config.json` from the editor now applies the new settings without
+  reopening the vault.
 
 ## 0.1.0 - 2026-12-11
 

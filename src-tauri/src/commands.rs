@@ -164,6 +164,23 @@ pub fn associate_schema(
     })
 }
 
+/// Replaces the vault settings with `config` and saves them to disk.
+///
+/// Unusable settings are refused before anything is written; the settings in use only change
+/// once the file was saved.
+#[tauri::command]
+pub fn save_config(config: VaultConfig, state: State<'_, AppState>) -> Result<VaultConfig, String> {
+    with_vault(&state, |open| save_config_to_disk(open, config))
+}
+
+/// Validates `config`, writes it to the vault's settings file and makes it current.
+fn save_config_to_disk(open: &mut OpenVault, config: VaultConfig) -> Result<VaultConfig, String> {
+    config.validate()?;
+    config.save_to_disk(&open.vault)?;
+    open.config = config;
+    Ok(open.config.clone())
+}
+
 /// Reloads the vault settings from disk, after the owner edited the settings file.
 #[tauri::command]
 pub fn reload_config(state: State<'_, AppState>) -> Result<Option<String>, String> {
@@ -223,6 +240,26 @@ mod tests {
         let state = AppState::default();
         let info = open_startup_path_from_disk(&state, dir.path()).unwrap();
         assert_eq!(info.open_file, None);
+    }
+
+    #[test]
+    fn saving_settings_validates_writes_and_applies_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state.open_vault_from_disk(dir.path()).unwrap();
+        let mut config = VaultConfig::default();
+        config.contexts.insert("https://example.org/ctx".into(), "ctx.jsonld".into());
+        let saved = with_vault(&state, |open| save_config_to_disk(open, config.clone())).unwrap();
+        assert_eq!(saved, config);
+        let on_disk = std::fs::read_to_string(dir.path().join(".json-glass/config.json")).unwrap();
+        assert!(on_disk.contains("\"https://example.org/ctx\": \"ctx.jsonld\""));
+
+        let mut bad = config.clone();
+        bad.contexts.insert("not-a-url".into(), "x.jsonld".into());
+        let error = with_vault(&state, |open| save_config_to_disk(open, bad)).unwrap_err();
+        assert!(error.contains("not an absolute URL"));
+        let current = with_vault(&state, |open| Ok(open.config.clone())).unwrap();
+        assert_eq!(current, config, "a refused save leaves the settings unchanged");
     }
 
     #[test]

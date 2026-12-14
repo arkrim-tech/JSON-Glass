@@ -928,3 +928,16 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.status-url {
+  display: block;
+  margin-top: 2px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.status-actions {
+  flex-wrap: wrap;
+}

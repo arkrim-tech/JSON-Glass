@@ -62,6 +62,7 @@ pub fn run() {
             commands::format_text,
             commands::vault_config,
             commands::associate_schema,
+            commands::save_config,
             commands::reload_config,
             commands::set_dirty,
             commands::close_window,
