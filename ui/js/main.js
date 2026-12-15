@@ -6,6 +6,7 @@ import { host, hostAvailable, listen } from './backend.js';
 import { availableCommands, chooseLocalCopyFor, chooseSchemaFor, installShortcuts, openCommandPalette, quickSwitch, registerCommands } from './commands.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { installRemoteChecks } from './remote.js';
 import { settings, updateSettings } from './settings.js';
 import { bus, state } from './state.js';
 import { associateSchema, createFileIn, pickVault, refreshEntries, reloadConfigOnSave, showVault } from './vault.js';
@@ -213,6 +214,7 @@ async function start() {
   showScreen();
   installShortcuts();
   reloadConfigOnSave();
+  installRemoteChecks();
   window.addEventListener('focus', () => state.vault && refreshEntries());
   await listen('close-requested', handleCloseRequest);
   try {

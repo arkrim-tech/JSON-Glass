@@ -4,6 +4,7 @@
 //! is a thin layer of commands over it, and other programs can use it directly.
 
 pub mod analysis;
+pub mod cache;
 pub mod cst;
 pub mod format;
 pub mod glob;

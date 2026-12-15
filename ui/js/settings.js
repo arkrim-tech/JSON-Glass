@@ -18,6 +18,7 @@ export const DEFAULTS = Object.freeze({
   formatOnSave: false,
   autoClose: true,
   defaultMode: 'source',
+  checkVocabularies: true,
   leftWidth: 260,
   rightWidth: 300,
   leftOpen: true,

@@ -47,7 +47,7 @@ pub fn has_context(root: &Node) -> bool {
     }
 }
 
-/// Loads remote contexts from the bundle first, then through the host's [`Fetch`].
+/// Loads remote contexts through the host's [`Fetch::fetch_context`].
 struct ContextLoader(Arc<dyn Fetch>);
 
 /// The reason a context could not be loaded, as text for the owner.
@@ -58,10 +58,7 @@ struct LoadFailure(String);
 impl JsonLdLoader for ContextLoader {
     fn load(&self, url: &Iri) -> Result<JsonLdDocument, JsonLdLoadError> {
         let fail = |reason: String| JsonLdLoadError::new(url.to_owned(), LoadFailure(reason));
-        let text = match bundled_context(url.as_str()) {
-            Some(text) => text.to_owned(),
-            None => self.0.fetch(url.as_str()).map_err(fail)?,
-        };
+        let text = self.0.fetch_context(url.as_str()).map_err(fail)?;
         let (value, _) =
             JsonValue::parse_str(&text).map_err(|e| fail(format!("it is not valid JSON ({e})")))?;
         Ok(JsonLdDocument::new(Some(url.to_owned()), None, value))

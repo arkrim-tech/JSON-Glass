@@ -3,6 +3,7 @@
  */
 
 import { nodeAtOffset } from './json/tree.js';
+import { checkLinked } from './remote.js';
 import { settings, updateSettings } from './settings.js';
 import { bus, state } from './state.js';
 import { associateSchema, createFileIn, createFolderIn, mapContext, pickVault, refreshConfig, refreshEntries } from './vault.js';
@@ -183,6 +184,12 @@ export function availableCommands() {
     { id: 'validate.now', title: 'Validate now', needsDoc: true, run: reanalyseAll },
     { id: 'schema.choose', title: 'Choose a schema for this file…', needsDoc: true, run: withDoc(chooseSchemaFor) },
     { id: 'schema.remove', title: 'Remove schema association from this file', needsDoc: true, run: withDoc((doc) => associateSchema(doc.path, null)) },
+    {
+      id: 'vocab.check',
+      title: 'Check linked vocabularies online now',
+      needsDoc: true,
+      run: withDoc((doc) => checkLinked(doc, { force: true })),
+    },
     { id: 'vault.settings', title: 'Vault settings: schemas and JSON-LD contexts…', needsVault: true, run: () => openVaultSettings() },
     { id: 'edit.copyPointer', title: 'Copy JSON Pointer at cursor', needsDoc: true, run: withDoc(copyPointerAtCursor) },
     { id: 'theme.toggle', title: 'Switch between dark and light theme', run: () => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' }) },

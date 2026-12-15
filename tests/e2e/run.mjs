@@ -10,7 +10,9 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,6 +106,49 @@ async function runCommand(session, query) {
   await session.type(KEYS.enter);
   await session.waitFor('the palette to close', 'return !document.querySelector(".palette-overlay")');
 }
+
+/**
+ * A local stand-in for a vocabulary server: serves one JSON-LD context with an ETag and
+ * answers 304 when the copy the app holds is current. Change `body` to publish a new version.
+ */
+const vocabularyServer = {
+  body: '{ "@context": { "name": "http://xmlns.com/foaf/0.1/name" } }\n',
+  requests: 0,
+  server: null,
+  url: '',
+
+  /**
+   * Starts listening on a free port of 127.0.0.1.
+   *
+   * @returns {Promise<void>} Resolves when the server accepts connections.
+   */
+  start() {
+    this.server = createServer((request, response) => {
+      this.requests += 1;
+      const etag = `"${createHash('sha256').update(this.body).digest('hex').slice(0, 16)}"`;
+      if (request.headers['if-none-match'] === etag) return response.writeHead(304).end();
+      response.writeHead(200, { 'Content-Type': 'application/ld+json', ETag: etag }).end(this.body);
+    });
+    return new Promise((done) =>
+      this.server.listen(0, '127.0.0.1', () => {
+        this.url = `http://127.0.0.1:${this.server.address().port}/ns/people/v1`;
+        done();
+      }),
+    );
+  },
+
+  /**
+   * Stops the server, so that checks meet a refused connection.
+   *
+   * @returns {Promise<void>} Resolves when it is closed.
+   */
+  stop() {
+    return new Promise((done) => (this.server?.listening ? this.server.close(() => done()) : done()));
+  },
+};
+
+/** Returns the text of the "Linked vocabularies" list. */
+const vocabularyText = 'return document.querySelector(".vocab-card")?.innerText ?? ""';
 
 /** The tests, in order. Each gets the session and the temporary vault's path. */
 const TESTS = [
@@ -397,6 +442,53 @@ const TESTS = [
     },
   ],
   [
+    'offers to download a linked vocabulary that has no local copy, then validates with it',
+    async (s, vault) => {
+      await vocabularyServer.start();
+      writeFileSync(join(vault, 'linked-data/linked.jsonld'), `{\n  "@context": "${vocabularyServer.url}",\n  "name": "Ada"\n}\n`);
+      await runCommand(s, 'refresh file list');
+      await openFromExplorer(s, 'linked-data/linked.jsonld');
+      await s.waitFor('the download offer', `return (${vocabularyText.slice(7)}).includes("Not downloaded yet")`);
+      assert.match(await s.execute(page.rightBar), /Skipped: the context is not available offline/);
+      await s.click('.vocab-line .link-button', 'Download');
+      await s.waitFor('the copy to be used', 'return document.querySelector(".sidebar.right").innerText.includes("Valid JSON-LD 1.1")');
+      await s.waitFor('the up-to-date line', `return (${vocabularyText.slice(7)}).includes("Up to date")`);
+      assert.doesNotMatch(await s.execute(vocabularyText), /Download/, 'no download is offered for a current copy');
+      const index = JSON.parse(readFileSync(join(vault, '.json-glass/cache/index.json'), 'utf8'));
+      const entry = index.entries[vocabularyServer.url];
+      assert.equal(readFileSync(join(vault, entry.path), 'utf8'), vocabularyServer.body);
+      await s.screenshotToDisk(join(REPORTS, '05-linked-vocabulary.png'));
+    },
+  ],
+  [
+    'offers an update when the online version changes, and nothing when it has not',
+    async (s, vault) => {
+      const before = vocabularyServer.requests;
+      await runCommand(s, 'check linked vocabularies');
+      await s.waitFor('the recheck', `return (${vocabularyText.slice(7)}).includes("Up to date")`);
+      assert.equal(vocabularyServer.requests, before + 1);
+      vocabularyServer.body = '{ "@context": { "name": "http://xmlns.com/foaf/0.1/name", "nick": "http://xmlns.com/foaf/0.1/nick" } }\n';
+      await runCommand(s, 'check linked vocabularies');
+      await s.waitFor('the update offer', `return (${vocabularyText.slice(7)}).includes("Update available")`);
+      await s.click('.vocab-line .link-button', 'Download update');
+      await s.waitFor('the updated copy', `return (${vocabularyText.slice(7)}).includes("Up to date")`);
+      const index = JSON.parse(readFileSync(join(vault, '.json-glass/cache/index.json'), 'utf8'));
+      assert.equal(readFileSync(join(vault, index.entries[vocabularyServer.url].path), 'utf8'), vocabularyServer.body);
+    },
+  ],
+  [
+    'reports a connection error and keeps validating with the local copy',
+    async (s) => {
+      await vocabularyServer.stop();
+      await runCommand(s, 'check linked vocabularies');
+      await s.waitFor('the connection error', `return (${vocabularyText.slice(7)}).includes("Connection error")`);
+      const text = await s.execute(vocabularyText);
+      assert.match(text, /Could not connect to 127\.0\.0\.1:\d+/);
+      assert.match(text, /Validating with the local copy from \d{4}-\d{2}-\d{2}/);
+      assert.match(await s.execute(page.rightBar), /Valid JSON-LD 1\.1/);
+    },
+  ],
+  [
     'refuses file access outside the vault and unknown vault paths',
     async (s) => {
       const attempt = `
@@ -409,6 +501,7 @@ const TESTS = [
       assert.match(await call('read_file', { path: '../outside.json' }), /outside the vault/);
       assert.match(await call('write_file', { path: '/tmp/evil.json', text: '{}' }), /outside the vault/);
       assert.match(await call('open_recent', { path: '/' }), /not a recent vault/);
+      assert.match(await call('check_remote', { url: 'http://169.254.169.254/latest/meta-data' }), /not linked by an open document/);
     },
   ],
 ];
@@ -464,6 +557,7 @@ async function main() {
     }
   } finally {
     driver.kill();
+    await vocabularyServer.stop();
     rmSync(vault, { recursive: true, force: true });
   }
   const failed = results.filter((result) => !result.ok).length;

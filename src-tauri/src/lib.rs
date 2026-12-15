@@ -5,6 +5,7 @@
 //! commands in [`commands`].
 
 mod commands;
+mod remote;
 mod state;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -63,6 +64,8 @@ pub fn run() {
             commands::vault_config,
             commands::associate_schema,
             commands::save_config,
+            commands::check_remote,
+            commands::save_remote,
             commands::reload_config,
             commands::set_dirty,
             commands::close_window,

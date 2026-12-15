@@ -7,13 +7,15 @@
 
 use std::path::{Path, PathBuf};
 
-use json_glass_core::analysis::{self, Analysis, VaultConfig};
+use json_glass_core::analysis::{self, Analysis, RemoteSource, VaultConfig};
+use json_glass_core::cache::{self, CacheEntry, CacheIndex};
 use json_glass_core::format::{self, Style};
 use json_glass_core::problem::Problem;
 use json_glass_core::vault::{Listing, SearchHit};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::remote::{self, RemoteCheck};
 use crate::state::{AppState, OpenVault, VaultInfo, lock};
 
 /// Most search hits returned to the UI.
@@ -129,9 +131,78 @@ pub fn search_vault(query: String, state: State<'_, AppState>) -> Result<Vec<Sea
 }
 
 /// Runs every applicable check on `text`, the current content of the file at `path`.
+///
+/// Remembers the remote vocabularies the document links, which are the only URLs
+/// [`check_remote`] may contact.
 #[tauri::command]
 pub fn analyze(path: String, text: String, state: State<'_, AppState>) -> Result<Analysis, String> {
-    with_vault(&state, |open| Ok(analysis::analyze(&open.vault, &open.config, &path, &text)))
+    let analysis = with_vault(&state, |open| Ok(analysis::analyze(&open.vault, &open.config, &path, &text)))?;
+    let checkable = analysis.remote.iter().filter(|u| u.source != RemoteSource::Vault);
+    lock(&state.linked).extend(checkable.map(|u| u.url.clone()));
+    Ok(analysis)
+}
+
+/// Asks the server of a linked vocabulary whether the local copy is current.
+///
+/// Only URLs a document's analysis reported are contacted. The request runs off the main
+/// thread and outside the vault lock. A newer online version is kept in memory until
+/// [`save_remote`] stores it; nothing is written here.
+#[tauri::command]
+pub async fn check_remote(url: String, state: State<'_, AppState>) -> Result<RemoteCheck, String> {
+    let url = cache::cache_key(&url).to_owned();
+    if !lock(&state.linked).contains(&url) {
+        return Err(format!("{url} is not linked by an open document, so JSON Glass does not contact it."));
+    }
+    let cached = with_vault(&state, |open| {
+        Ok(CacheIndex::load_from_disk(&open.vault).0.verified_entry_from_disk(&open.vault, &url))
+    })?;
+    let bundled_sha = json_glass_core::jsonld::bundled_context(&url).map(cache::sha256_hex);
+    let request_url = url.clone();
+    let request_cached = cached.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        remote::fetch_from_network(&request_url, request_cached.as_ref())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let failed = result.as_ref().err().map(|e| e.message.clone());
+    let (check, download) = remote::judge(result, cached.as_ref(), bundled_sha.as_deref());
+    if let Some(message) = failed {
+        crate::log_event("warn", "remote.check_failed", &message);
+    }
+    let mut pending = lock(&state.pending);
+    match download {
+        Some(download) => pending.insert(url, download),
+        None => pending.remove(&url),
+    };
+    Ok(check)
+}
+
+/// Saves the online version of `url` that the last [`check_remote`] fetched into the vault's
+/// cache, replacing any older copy.
+#[tauri::command]
+pub fn save_remote(url: String, state: State<'_, AppState>) -> Result<CacheEntry, String> {
+    let url = cache::cache_key(&url).to_owned();
+    let download = lock(&state.pending)
+        .get(&url)
+        .cloned()
+        .ok_or_else(|| format!("There is no newer version of {url} to save. Check it again first."))?;
+    let entry = with_vault(&state, |open| save_download_to_disk(open, &url, &download))?;
+    lock(&state.pending).remove(&url);
+    Ok(entry)
+}
+
+/// Stores `download` as the cached copy of `url` in the open vault, stamped with the current time.
+fn save_download_to_disk(
+    open: &OpenVault,
+    url: &str,
+    download: &cache::Download,
+) -> Result<CacheEntry, String> {
+    let (mut index, _) = CacheIndex::load_from_disk(&open.vault);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    index.store_on_disk(&open.vault, url, download, &cache::format_utc(now))
 }
 
 /// Formats `text`; an invalid document comes back as the syntax problem instead.

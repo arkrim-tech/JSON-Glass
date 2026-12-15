@@ -5,6 +5,9 @@
 import { baseName, debounce, h } from '../dom.js';
 import { icon } from '../icons.js';
 import { nodeAtPointer } from '../json/tree.js';
+import { checkUrl, downloadRemote, remoteCheck } from '../remote.js';
+import { ACTION_LABELS, describeRemote } from '../remotestatus.js';
+import { settings } from '../settings.js';
 import { bus, state } from '../state.js';
 import { isAbsoluteUrl } from '../vaultconfig.js';
 import { openFile, revealRange, treeOf } from '../workspace.js';
@@ -25,11 +28,12 @@ const outlineExpanded = new WeakMap();
  */
 export function createRightBar(actions) {
   const status = h('div.validation-card');
+  const vocabularies = h('div.vocab-card', { role: 'list', 'aria-label': 'Linked vocabularies' });
   const problems = h('div.problem-list', { role: 'list', 'aria-label': 'Problems' });
   const outline = h('div.outline', { role: 'tree', 'aria-label': 'Outline' });
   const problemsTab = h('button.side-tab.active', { type: 'button', role: 'tab' }, 'Problems');
   const outlineTab = h('button.side-tab', { type: 'button', role: 'tab' }, 'Outline');
-  const problemsPane = h('div.side-pane', {}, status, problems);
+  const problemsPane = h('div.side-pane', {}, status, vocabularies, problems);
   const outlinePane = h('div.side-pane.hidden', {}, outline);
   const select = (showOutline) => {
     problemsTab.classList.toggle('active', !showOutline);
@@ -42,6 +46,7 @@ export function createRightBar(actions) {
   outlineTab.addEventListener('click', () => select(true));
   const renderAll = () => {
     renderStatus(status, actions);
+    renderVocabularies(vocabularies);
     renderProblems(problems, problemsTab);
     if (!outlinePane.classList.contains('hidden')) renderOutline(outline);
   };
@@ -50,6 +55,8 @@ export function createRightBar(actions) {
   bus.on('analysis', (doc) => doc === state.active && renderAll());
   bus.on('text', (doc) => doc === state.active && renderOutlineSoon());
   bus.on('show-problems', () => select(false));
+  bus.on('remote', () => renderVocabularies(vocabularies));
+  bus.on('settings', (changes) => 'checkVocabularies' in changes && renderVocabularies(vocabularies));
   renderAll();
   return h(
     'aside.sidebar.right',
@@ -78,9 +85,53 @@ export function createRightBar(actions) {
  * @returns {HTMLElement} The line.
  */
 function statusLine(tone, label, detail, ...extra) {
+  return line('status-line', tone, label, detail, extra);
+}
+
+/**
+ * Builds a line with an icon for its tone, a label, a detail and optional buttons.
+ *
+ * @param {string} kind The line's class: `status-line` or `vocab-line`.
+ * @param {'ok'|'error'|'warning'|'off'|'pending'} tone The line's state.
+ * @param {string} label What the line is about.
+ * @param {string|Node} detail The result in words.
+ * @param {Node[]} extra Buttons for the line.
+ * @returns {HTMLElement} The line.
+ */
+function line(kind, tone, label, detail, extra) {
   const iconName = { ok: 'check', error: 'error', warning: 'warning', off: 'info', pending: 'refresh' }[tone];
   const actions = extra.length ? h('div.status-actions', {}, ...extra) : null;
-  return h(`div.status-line.${tone}`, {}, icon(iconName, 15), h('div.status-text', {}, h('strong', {}, label), h('span', {}, detail), actions));
+  return h(`div.${kind}.${tone}`, {}, icon(iconName, 15), h('div.status-text', {}, h('strong', {}, label), h('span', {}, detail), actions));
+}
+
+/**
+ * Draws the "Linked vocabularies" list: one line per remote context or schema the active
+ * document links, with its freshness and the action to take.
+ *
+ * @param {HTMLElement} card The list element.
+ * @returns {void}
+ */
+function renderVocabularies(card) {
+  const uses = state.active?.analysis?.remote ?? [];
+  if (uses.length === 0) return card.replaceChildren();
+  card.replaceChildren(h('div.vocab-title', {}, 'Linked vocabularies'), ...uses.map(vocabularyLine));
+}
+
+/**
+ * Builds the line for one linked vocabulary.
+ *
+ * @param {import('../remotestatus.js').RemoteUse} use The linked vocabulary.
+ * @returns {HTMLElement} The line.
+ */
+function vocabularyLine(use) {
+  const row = describeRemote(use, remoteCheck(use.url), settings.checkVocabularies);
+  const run = row.action === 'check' ? () => checkUrl(use.url) : () => downloadRemote(use.url);
+  const button = row.action ? [h('button.link-button', { type: 'button', onclick: run }, ACTION_LABELS[row.action])] : [];
+  const detail = h('span', {}, h('code.status-url', { title: use.url }, use.url), row.detail);
+  const element = line('vocab-line', row.tone, row.text, detail, button);
+  element.setAttribute('role', 'listitem');
+  element.dataset.url = use.url;
+  return element;
 }
 
 /**

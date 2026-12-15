@@ -1,9 +1,11 @@
 //! Host state: the open vault, its settings, and the list of recently opened vaults.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use json_glass_core::analysis::VaultConfig;
+use json_glass_core::cache::Download;
 use json_glass_core::vault::Vault;
 use serde::Serialize;
 
@@ -43,6 +45,11 @@ pub struct AppState {
     pub recents_file: Mutex<Option<PathBuf>>,
     /// `true` while the UI holds unsaved changes; closing the window then asks first.
     pub dirty: Mutex<bool>,
+    /// Remote URLs the open vault's documents link, as analyses reported them. The host
+    /// contacts no other URL.
+    pub linked: Mutex<HashSet<String>>,
+    /// Online versions fetched by a check and not saved yet, by URL.
+    pub pending: Mutex<HashMap<String, Download>>,
 }
 
 impl AppState {
@@ -58,6 +65,8 @@ impl AppState {
         let name =
             root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
         *lock(&self.open) = Some(OpenVault { vault, config });
+        lock(&self.linked).clear();
+        lock(&self.pending).clear();
         self.remember_recent_on_disk(&root);
         Ok(VaultInfo { name, root: root.display().to_string(), open_file: None, config_warning })
     }

@@ -63,13 +63,28 @@ fetches when it is missing.
 
 ## Privacy and offline use
 
-JSON Glass makes no network connections. There is no account and no telemetry. Files are read
-and written only inside the vault folder you open.
+JSON Glass works fully offline. There is no account and no telemetry. Files are read and written
+only inside the vault folder you open.
 
-Remote schemas and JSON-LD contexts are never downloaded. Four common contexts are bundled
-(schema.org, ActivityStreams 2.0, and Verifiable Credentials v1 and v2; see
-[NOTICE.md](./NOTICE.md)). For any other remote context or schema, save a copy in the vault and
-map its URL to that copy in the vault configuration below.
+Validation always uses a local copy of each linked vocabulary (a remote JSON-LD context or
+`$schema` URL). JSON Glass looks for it in this order:
+
+1. a vault file mapped to the URL in the vault configuration, or a vault schema whose `$id` is
+   the URL;
+2. a copy downloaded earlier into `.json-glass/cache` in the vault;
+3. one of four contexts bundled with the app (schema.org, ActivityStreams 2.0, and Verifiable
+   Credentials v1 and v2; see [NOTICE.md](./NOTICE.md)).
+
+The Problems panel lists each linked vocabulary under _Linked vocabularies_ with the copy it uses.
+Once per session it asks the URL whether a newer version exists. This is the app's only network
+traffic: a conditional request that sends the cached copy's ETag or date, so an unchanged
+vocabulary is not downloaded again. The panel then shows _Up to date_, _Update available_ with
+_Download update_, or _Not downloaded yet_ with _Download_. Nothing is saved until you click.
+When the server cannot be reached the panel shows _Connection error_ and validation goes on with
+the local copy. Vocabularies mapped to a vault file are never checked online.
+
+Turn the checks off under _Settings → Linked vocabularies → Check online for updates_. The command
+_Check linked vocabularies online now_ checks again on request.
 
 ## Vault configuration
 
@@ -94,9 +109,14 @@ config.json_ opens the file itself; saving it from the editor applies the change
   `@context` (or `$schema`) names a mapped URL is checked against the local copy; nothing is
   compared with what the URL serves.
 
-When a document names a remote context that is neither bundled nor mapped, JSON-LD validation is
-skipped with a warning. The Problems panel shows the URL with _Map to a vault file…_, which saves
-the mapping in one step. A declared `$schema` URL that is not in the vault gets the same button.
+When a document names a remote context that has no local copy, JSON-LD validation is skipped
+with a warning. The Problems panel offers _Download_ (see above), and shows the URL with _Map to a
+vault file…_, which saves the mapping in one step. A declared `$schema` URL that is not in the
+vault gets the same buttons.
+
+Downloaded copies live in `.json-glass/cache`, with an `index.json` that records each URL's file,
+SHA-256, ETag and download time. A copy whose file no longer matches its SHA-256 is ignored.
+Delete the folder to clear the cache.
 
 [`examples/sample-vault`](./examples/sample-vault) is a small vault to try: it contains valid and
 invalid files for both JSON Schema and JSON-LD.
@@ -255,13 +275,13 @@ Reports are written to `reports/`: `cargo-test.txt`, `unit.xml` (JUnit) and
 
 ## Project layout
 
-| Path                                                 | Contents                                                                |
-| ---------------------------------------------------- | ----------------------------------------------------------------------- |
-| [`crates/json-glass-core`](./crates/json-glass-core) | Parser, formatter, validators and vault file access. No UI, no network. |
-| [`src-tauri`](./src-tauri)                           | The Tauri 2 desktop host and its commands.                              |
-| [`ui`](./ui)                                         | The user interface: plain ES modules, HTML and CSS.                     |
-| [`tests`](./tests)                                   | JavaScript unit tests and the end-to-end suite.                         |
-| [`scripts`](./scripts)                               | Setup script and the local quality gate.                                |
+| Path                                                 | Contents                                                                                            |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| [`crates/json-glass-core`](./crates/json-glass-core) | Parser, formatter, validators, vault file access and the vocabulary cache index. No UI, no network. |
+| [`src-tauri`](./src-tauri)                           | The Tauri 2 desktop host and its commands.                                                          |
+| [`ui`](./ui)                                         | The user interface: plain ES modules, HTML and CSS.                                                 |
+| [`tests`](./tests)                                   | JavaScript unit tests and the end-to-end suite.                                                     |
+| [`scripts`](./scripts)                               | Setup script and the local quality gate.                                                            |
 
 See [AGENTS.md](./AGENTS.md) for the contribution workflow and [CHANGELOG.md](./CHANGELOG.md)
 for release notes.
