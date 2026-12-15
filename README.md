@@ -77,8 +77,11 @@ Validation always uses a local copy of each linked vocabulary (a remote JSON-LD 
 
 The Problems panel lists each linked vocabulary under _Linked vocabularies_ with the copy it uses.
 Once per session it asks the URL whether a newer version exists. This is the app's only network
-traffic: a conditional request that sends the cached copy's ETag or date, so an unchanged
-vocabulary is not downloaded again. The panel then shows _Up to date_, _Update available_ with
+traffic. When the server gave the cached copy an ETag or date, the request sends it, so an
+unchanged vocabulary is not transferred again. Servers that give neither, and copies bundled with
+the app, need the whole document (at most 5 MiB) to compare; it is held in memory only. A check
+follows redirects and a JSON-LD `Link` alternate to other public hosts, but never from `https` to
+`http` or into your local network. The panel then shows _Up to date_, _Update available_ with
 _Download update_, or _Not downloaded yet_ with _Download_. Nothing is saved until you click.
 When the server cannot be reached the panel shows _Connection error_ and validation goes on with
 the local copy. Vocabularies mapped to a vault file are never checked online.
@@ -92,7 +95,8 @@ Schema associations and URL mappings live in `.json-glass/config.json` inside th
 travel with the folder. Manage them in **Vault settings** (command palette: _Vault settings_, or
 the _Vault settings…_ button in Settings): add, edit, reorder and remove schema associations,
 and map remote URLs to local copies. The dialog checks each row before it saves. _Edit
-config.json_ opens the file itself; saving it from the editor applies the change at once.
+config.json_ opens the file itself, creating it first if the vault has none; saving it from the
+editor applies the change at once. To use a comma inside a file pattern, write `\,`.
 
 ```json
 {

@@ -1,19 +1,23 @@
 //! The application's only network access: checking and downloading the linked vocabularies
 //! (remote JSON-LD contexts and JSON Schemas) that open documents name.
 //!
-//! Requests go only to URLs a document's analysis reported, only from the host, with a time
-//! limit, a size limit and the operating system's trust store. Nothing is written until the
-//! owner asks for a download; [`json_glass_core::cache`] then stores it in the vault.
+//! Requests start only from URLs a document's analysis reported, only from the host, with a
+//! time limit, a size limit and the operating system's trust store. Redirects and a JSON-LD
+//! alternate can lead to other public hosts, never from `https` to `http` or into the local
+//! network. Nothing is written until the owner asks for a download;
+//! [`json_glass_core::cache`] then stores it in the vault.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use json_glass_core::cache::{self, CacheEntry, Download, MAX_DOCUMENT_BYTES};
 use serde::Serialize;
+use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
-use ureq::{Agent, ResponseExt};
+use url::{Host, Url};
 
-/// Longest a check or download may take, connection included.
+/// Longest a check may take, connections and redirects included.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Most redirects followed for one request.
@@ -68,7 +72,13 @@ pub struct FetchError {
 /// One HTTP answer, before the JSON-LD alternate is followed.
 enum Reply {
     NotModified,
-    Body { download: Download, alternate: Option<String> },
+    Body { download: Download, alternate: Option<Url> },
+}
+
+/// What one request of a redirect chain led to.
+enum Hop {
+    Reply(Reply),
+    Redirect(Url),
 }
 
 /// Returns the shared HTTP client.
@@ -77,8 +87,8 @@ fn agent() -> &'static Agent {
     AGENT.get_or_init(|| {
         let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
         Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .max_redirects(MAX_REDIRECTS)
+            // Redirects are followed in `request`, which checks each address first.
+            .max_redirects(0)
             .http_status_as_error(false)
             .user_agent(concat!("JSON-Glass/", env!("CARGO_PKG_VERSION")))
             .tls_config(tls)
@@ -90,37 +100,67 @@ fn agent() -> &'static Agent {
 /// Requests `url`, sending the cached copy's validators when there is one.
 ///
 /// When the server answers with something that is not JSON but links a JSON-LD alternate
-/// (as schema.org does for its home page), the alternate is requested once instead.
+/// (as schema.org does for its home page), the alternate is requested once instead. Redirects
+/// and the alternate are followed only where [`check_hop`] allows, within one time limit.
 ///
 /// # Errors
 ///
 /// Returns a [`FetchError`] when the server cannot be reached or does not send a document.
 pub fn fetch_from_network(url: &str, cached: Option<&CacheEntry>) -> Result<Fetched, FetchError> {
-    if !cache::is_remote(url) {
-        return Err(FetchError { message: format!("{url} is not an http or https URL"), connection: false });
-    }
-    match request(url, cached)? {
+    let start = Url::parse(url)
+        .ok()
+        .filter(is_http)
+        .ok_or_else(|| refused(format!("{url} is not an http or https URL")))?;
+    let deadline = Instant::now() + TIMEOUT;
+    match request(&start, &start, cached, deadline)? {
         Reply::NotModified => Ok(Fetched::NotModified),
         Reply::Body { download, alternate } => {
             let follow =
                 alternate.filter(|_| serde_json::from_str::<serde_json::Value>(&download.text).is_err());
             match follow {
                 None => Ok(Fetched::Body(download)),
-                Some(link) => match request(&link, None)? {
+                Some(link) => match request(&start, &link, None, deadline)? {
                     Reply::Body { download, .. } => Ok(Fetched::Body(download)),
-                    Reply::NotModified => Err(FetchError {
-                        message: format!("{link} answered 304 to a plain request"),
-                        connection: false,
-                    }),
+                    Reply::NotModified => Err(refused(format!("{link} answered 304 to a plain request"))),
                 },
             }
         }
     }
 }
 
+/// Requests `target` and follows its redirects, at most [`MAX_REDIRECTS`] of them.
+///
+/// `start` is the URL the document links, which decides where the chain may lead.
+fn request(
+    start: &Url,
+    target: &Url,
+    cached: Option<&CacheEntry>,
+    deadline: Instant,
+) -> Result<Reply, FetchError> {
+    let mut url = target.clone();
+    for _ in 0..=MAX_REDIRECTS {
+        if url != *start {
+            check_hop(start, &url)?;
+        }
+        match request_once(&url, cached, deadline)? {
+            Hop::Reply(reply) => return Ok(reply),
+            Hop::Redirect(next) => url = next,
+        }
+    }
+    Err(refused(format!("{} redirected more than {MAX_REDIRECTS} times", host_of(target.as_str()))))
+}
+
 /// Performs one GET request and reads at most [`MAX_DOCUMENT_BYTES`] of the answer.
-fn request(url: &str, cached: Option<&CacheEntry>) -> Result<Reply, FetchError> {
-    let mut builder = agent().get(url).header("Accept", ACCEPT);
+fn request_once(url: &Url, cached: Option<&CacheEntry>, deadline: Instant) -> Result<Hop, FetchError> {
+    let host = host_of(url.as_str());
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(FetchError {
+            message: format!("could not connect to {host}: timed out"),
+            connection: true,
+        });
+    }
+    let mut builder = agent().get(url.as_str()).header("Accept", ACCEPT);
     if let Some(entry) = cached {
         if let Some(etag) = &entry.etag {
             builder = builder.header("If-None-Match", etag);
@@ -129,37 +169,51 @@ fn request(url: &str, cached: Option<&CacheEntry>) -> Result<Reply, FetchError> 
             builder = builder.header("If-Modified-Since", modified);
         }
     }
-    let mut response = builder.call().map_err(|error| connection_error(url, &error))?;
+    let mut response = builder
+        .config()
+        .timeout_global(Some(left))
+        .build()
+        .call()
+        .map_err(|error| connection_error(url.as_str(), &error))?;
     let status = response.status();
     if status.as_u16() == 304 && cached.is_some() {
-        return Ok(Reply::NotModified);
+        return Ok(Hop::Reply(Reply::NotModified));
+    }
+    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+        let next = header("location").and_then(|location| url.join(&location).ok());
+        return next
+            .map(Hop::Redirect)
+            .ok_or_else(|| refused(format!("{host} redirected without a usable address")));
     }
     if !status.is_success() {
         let reason = status.canonical_reason().unwrap_or("");
-        return Err(FetchError {
-            message: format!("{} answered HTTP {} {reason}", host_of(url), status.as_u16())
-                .trim_end()
-                .to_owned(),
-            connection: false,
-        });
+        return Err(refused(
+            format!("{host} answered HTTP {} {reason}", status.as_u16()).trim_end().to_owned(),
+        ));
     }
-    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let etag = header("etag");
     let last_modified = header("last-modified");
-    let final_url = response.get_uri().to_string();
-    let alternate = header("link").and_then(|link| json_ld_alternate(&link, &final_url));
+    let links = response.headers().get_all("link").iter().filter_map(|v| v.to_str().ok());
+    let alternate = json_ld_alternate(&links.collect::<Vec<_>>().join(", "), url);
     let limit = u64::try_from(MAX_DOCUMENT_BYTES).unwrap_or(u64::MAX) + 1;
-    let text =
-        response.body_mut().with_config().limit(limit).read_to_string().map_err(|error| FetchError {
-            message: format!("reading the answer from {} failed: {error}", host_of(url)),
-            connection: false,
-        })?;
-    Ok(Reply::Body { download: Download { text, etag, last_modified }, alternate })
+    let text = response
+        .body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_string()
+        .map_err(|error| refused(format!("reading the answer from {host} failed: {error}")))?;
+    Ok(Hop::Reply(Reply::Body { download: Download { text, etag, last_modified }, alternate }))
 }
 
 /// Describes a request that got no HTTP answer.
 fn connection_error(url: &str, error: &ureq::Error) -> FetchError {
     FetchError { message: format!("could not connect to {}: {error}", host_of(url)), connection: true }
+}
+
+/// Describes a check that failed for another reason than the connection.
+fn refused(message: String) -> FetchError {
+    FetchError { message, connection: false }
 }
 
 /// Returns the host (and port) part of `url`, for messages.
@@ -168,32 +222,128 @@ pub fn host_of(url: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
-/// Finds the JSON-LD alternate in a `Link` header (JSON-LD 1.1 §9.1) and resolves it
-/// against `base`.
-pub fn json_ld_alternate(link: &str, base: &str) -> Option<String> {
-    link.split(',').find_map(|part| {
-        let (target, params) = part.trim().strip_prefix('<')?.split_once('>')?;
-        let params = params.to_ascii_lowercase();
-        let alternate = params.contains("rel=\"alternate\"") || params.contains("rel=alternate");
-        let json_ld =
-            params.contains("type=\"application/ld+json\"") || params.contains("type=application/ld+json");
-        (alternate && json_ld).then(|| resolve(base, target.trim()))
-    })
+/// Returns `true` for `http` and `https` URLs.
+fn is_http(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
 }
 
-/// Resolves a reference from a `Link` header against the URL it came from.
-fn resolve(base: &str, target: &str) -> String {
-    if cache::is_remote(target) {
-        return target.to_owned();
+/// Decides whether a check of `start` may go on to `next`, a server-chosen address.
+///
+/// Other public hosts are allowed, because permanent identifiers such as `w3id.org` and
+/// `purl.org` work by redirecting to them. Leaving `https` is refused, and so is reaching this
+/// computer or the local network from a vocabulary that is not itself served there.
+///
+/// # Errors
+///
+/// Returns the reason as a [`FetchError`].
+fn check_hop(start: &Url, next: &Url) -> Result<(), FetchError> {
+    let from = host_of(start.as_str());
+    if !is_http(next) {
+        return Err(refused(format!("{from} led to {next}, which is not an http or https URL")));
     }
-    let (scheme, rest) = base.split_once("://").unwrap_or(("https", base));
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    if target.starts_with('/') {
-        return format!("{scheme}://{authority}{target}");
+    if start.scheme() == "https" && next.scheme() != "https" {
+        return Err(refused(format!("{from} led to {next}, which is not encrypted")));
     }
-    let path = rest.split(['?', '#']).next().unwrap_or(rest);
-    let folder = path.rsplit_once('/').map_or(authority, |(folder, _)| folder);
-    format!("{scheme}://{folder}/{target}")
+    if next.host() != start.host() && is_local(next) && !is_local(start) {
+        return Err(refused(format!("{from} led to {next}, which is on this computer or the local network")));
+    }
+    Ok(())
+}
+
+/// Returns `true` when the host of `url` is, or resolves to, an address that is not public.
+///
+/// A name that does not resolve counts as public; the request then fails on its own.
+fn is_local(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(ip)) => is_local_v4(ip),
+        Some(Host::Ipv6(ip)) => is_local_v6(ip),
+        Some(Host::Domain(name)) => {
+            let port = url.port_or_known_default().unwrap_or(443);
+            (name, port).to_socket_addrs().is_ok_and(|mut found| {
+                found.any(|address| match address.ip() {
+                    IpAddr::V4(ip) => is_local_v4(ip),
+                    IpAddr::V6(ip) => is_local_v6(ip),
+                })
+            })
+        }
+        None => true,
+    }
+}
+
+/// Returns `true` for IPv4 addresses of this computer or a private network.
+fn is_local_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    let shared = a == 100 && (64..128).contains(&b);
+    a == 0 || shared || ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_broadcast()
+}
+
+/// Returns `true` for IPv6 addresses of this computer or a private network.
+fn is_local_v6(ip: Ipv6Addr) -> bool {
+    if let Some(mapped) = ip.to_ipv4_mapped() {
+        return is_local_v4(mapped);
+    }
+    ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()
+}
+
+/// Finds the JSON-LD alternate in a `Link` header (JSON-LD 1.1 §9.1) and resolves it
+/// against `base`.
+pub fn json_ld_alternate(header: &str, base: &Url) -> Option<Url> {
+    let (target, _) = parse_links(header).into_iter().find(|(_, params)| {
+        // RFC 8288 §3.3: only the first `rel` counts; it holds space-separated relation types.
+        let param = |name: &str| params.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
+        let relations = param("rel").unwrap_or_default();
+        relations.split_ascii_whitespace().any(|r| r.eq_ignore_ascii_case("alternate"))
+            && param("type").is_some_and(|media| media.trim().eq_ignore_ascii_case("application/ld+json"))
+    })?;
+    base.join(&target).ok()
+}
+
+/// One link of a `Link` header: its target and its parameters, with lower-case names.
+type Link = (String, Vec<(String, String)>);
+
+/// Parses a `Link` header (RFC 8288 §3). Commas and semicolons separate only outside `<…>`
+/// and quoted strings. Parsing stops at the first malformed link.
+fn parse_links(header: &str) -> Vec<Link> {
+    let mut links = Vec::new();
+    let mut rest = header;
+    // Each pass consumes at least the `<` it found.
+    while let Some((target, after)) =
+        rest.trim_start_matches([' ', '\t', ',']).strip_prefix('<').and_then(|r| r.split_once('>'))
+    {
+        let mut params = Vec::new();
+        rest = after.trim_start();
+        while let Some(after) = rest.strip_prefix(';') {
+            let end = after.find(['=', ';', ',']).unwrap_or(after.len());
+            let name = after[..end].trim().to_ascii_lowercase();
+            rest = &after[end..];
+            let mut value = String::new();
+            if let Some(after) = rest.strip_prefix('=') {
+                (value, rest) = parse_value(after.trim_start());
+            }
+            params.push((name, value));
+            rest = rest.trim_start();
+        }
+        links.push((target.trim().to_owned(), params));
+    }
+    links
+}
+
+/// Reads a parameter value, a token or a quoted string, and returns it with what follows.
+fn parse_value(text: &str) -> (String, &str) {
+    let Some(quoted) = text.strip_prefix('"') else {
+        let end = text.find([';', ',']).unwrap_or(text.len());
+        return (text[..end].trim().to_owned(), &text[end..]);
+    };
+    let mut value = String::new();
+    let mut chars = quoted.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '"' => return (value, &quoted[at + 1..]),
+            '\\' => value.extend(chars.next().map(|(_, escaped)| escaped)),
+            _ => value.push(c),
+        }
+    }
+    (value, "")
 }
 
 /// Compares what the server sent with the local copy and decides what to tell the owner.
@@ -374,23 +524,97 @@ mod tests {
         assert_eq!(failed, RemoteCheck::Failed { message: "could not connect".into(), connection: true });
     }
 
+    fn redirect(to: &str) -> String {
+        format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    }
+
+    #[test]
+    fn redirects_are_followed_up_to_the_limit() {
+        let (base, requests) = serve(vec![redirect("../v2/ctx"), ok("{}", "")]);
+        let cached = entry("{\"old\":1}", "\"v1\"");
+        let fetched = fetch_from_network(&format!("{base}/ns/v1/ctx"), Some(&cached)).unwrap();
+        assert!(matches!(fetched, Fetched::Body(download) if download.text == "{}"));
+        requests.recv().unwrap();
+        let second = requests.recv().unwrap();
+        assert!(second.starts_with("GET /ns/v2/ctx "), "{second}");
+        assert!(second.to_ascii_lowercase().contains("if-none-match: \"v1\""), "{second}");
+
+        let (base, _requests) = serve(vec![redirect("/again"); 6]);
+        let error = fetch_from_network(&base, None).unwrap_err();
+        assert!(error.message.ends_with("redirected more than 5 times"), "{}", error.message);
+    }
+
+    #[test]
+    fn server_chosen_addresses_cannot_reach_the_local_network_or_drop_encryption() {
+        let hop = |start: &str, next: &str| check_hop(&url(start), &url(next)).map_err(|e| e.message);
+        assert_eq!(hop("https://192.0.2.1/ctx", "https://198.51.100.7/ctx"), Ok(()));
+        assert_eq!(hop("http://192.0.2.1/ctx", "https://192.0.2.1/ctx"), Ok(()));
+        for local in [
+            "127.0.0.1",
+            "2130706433",
+            "localhost",
+            "10.0.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "[::1]",
+            "[fd00::1]",
+            "[fe80::1]",
+            "[::ffff:10.0.0.1]",
+        ] {
+            let error = hop("https://192.0.2.1/ctx", &format!("https://{local}/")).unwrap_err();
+            assert!(error.contains("local network"), "{local}: {error}");
+        }
+        assert_eq!(hop("http://127.0.0.1:1/", "http://127.0.0.1:2/"), Ok(()));
+        assert_eq!(hop("http://127.0.0.1/", "http://192.168.1.1/"), Ok(()));
+        assert!(hop("https://192.0.2.1/", "http://192.0.2.1/").unwrap_err().contains("not encrypted"));
+        assert!(hop("https://192.0.2.1/", "ftp://192.0.2.1/").unwrap_err().contains("not an http"));
+    }
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
+
     #[test]
     fn link_headers_and_hosts_are_parsed() {
-        let link =
-            r#"<https://schema.org/docs/jsonldcontext.jsonld>; rel="alternate"; type="application/ld+json""#;
+        let found = |link: &str, base: &str| json_ld_alternate(link, &url(base)).map(String::from);
+        let json_ld = r#"rel="alternate"; type="application/ld+json""#;
+        let resolved = |target: &str, base: &str| found(&format!("<{target}>; {json_ld}"), base).unwrap();
         assert_eq!(
-            json_ld_alternate(link, "https://schema.org/").as_deref(),
-            Some("https://schema.org/docs/jsonldcontext.jsonld")
+            resolved("https://schema.org/docs/jsonldcontext.jsonld", "https://schema.org/"),
+            "https://schema.org/docs/jsonldcontext.jsonld"
         );
+        assert_eq!(resolved("ctx.jsonld", "https://a.example/ns/v1"), "https://a.example/ns/ctx.jsonld");
+        assert_eq!(resolved("../c.jsonld", "https://a.example/ns/v1/"), "https://a.example/ns/c.jsonld");
+        assert_eq!(resolved("//cdn.example/c", "https://a.example/ns/v1"), "https://cdn.example/c");
+        assert_eq!(resolved("?f=ld", "https://a.example/ns/v1"), "https://a.example/ns/v1?f=ld");
+        assert_eq!(resolved("/c,v1;x.jsonld", "https://a.example/"), "https://a.example/c,v1;x.jsonld");
         assert_eq!(
-            json_ld_alternate(
-                r#"<ctx.jsonld>; rel="alternate"; type="application/ld+json""#,
-                "https://a.example/ns/v1"
+            found(
+                &format!(r#"<s.css>; rel=preload; title="a, \"<b>; c", <c>; {json_ld}"#),
+                "https://a.example/"
             )
             .as_deref(),
-            Some("https://a.example/ns/ctx.jsonld")
+            Some("https://a.example/c")
         );
-        assert_eq!(json_ld_alternate(r#"<x>; rel="next""#, "https://a.example/"), None);
+        assert_eq!(
+            found("<c>; Type=Application/LD+JSON; REL=\"canonical Alternate\"", "https://a.example/")
+                .as_deref(),
+            Some("https://a.example/c")
+        );
+        for other in [
+            r#"<x>; rel="next""#,
+            r#"<x>; rel=alternate-next; type="application/ld+json""#,
+            r#"<x>; rel="alternate"; type="application/ld+json-seq""#,
+            r#"<x>; rel="alternate"; title="type=application/ld+json""#,
+            r#"<x>; rel="next"; rel="alternate"; type="application/ld+json""#,
+            r#"<x>; rel="alternate"; type="application/ld+json"#.trim_end_matches("+json"),
+            "<x",
+            "",
+        ] {
+            assert_eq!(found(other, "https://a.example/"), None, "{other}");
+        }
         assert_eq!(host_of("https://a.example:8443/x?y"), "a.example:8443");
     }
 }

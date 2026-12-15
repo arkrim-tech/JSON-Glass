@@ -16,6 +16,7 @@ use json_ld::{
     JsonLdOptions, JsonLdProcessor,
 };
 
+use crate::cache;
 use crate::cst::{self, Kind, LineIndex, Node, Span, escape_pointer_token};
 use crate::problem::{Problem, Severity, Source};
 use crate::uri::Fetch;
@@ -29,9 +30,10 @@ const BUNDLED_CONTEXTS: &[(&str, &str)] = &[
     ("www.w3.org/ns/credentials/v2", include_str!("../contexts/credentials-v2.jsonld")),
 ];
 
-/// Returns the bundled context for `url`, ignoring `http`/`https` and a trailing slash.
+/// Returns the bundled context for `url`, ignoring `http`/`https`, any fragment and a
+/// trailing slash.
 pub fn bundled_context(url: &str) -> Option<&'static str> {
-    let bare = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let bare = cache::strip_http_scheme(cache::cache_key(url))?;
     let bare = bare.trim_end_matches('/');
     BUNDLED_CONTEXTS.iter().find(|(key, _)| *key == bare).map(|(_, text)| *text)
 }
@@ -270,6 +272,8 @@ mod tests {
         let text = r#"{"@context":"https://schema.org","@type":"Person","name":"Ada","jobTitle":"Engineer"}"#;
         assert_eq!(check(text), []);
         assert!(bundled_context("http://schema.org/").is_some());
+        assert!(bundled_context("https://schema.org#foo").is_some());
+        assert!(bundled_context("HTTPS://schema.org/#foo").is_some());
         assert!(bundled_context("https://www.w3.org/ns/activitystreams").is_some());
         assert!(bundled_context("https://example.org/ctx").is_none());
     }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { describeRemote, localCopyText, urlsToCheck } from '../../ui/js/remotestatus.js';
+import { CheckLog, describeRemote, localCopyText, urlsToCheck } from '../../ui/js/remotestatus.js';
 
 const URL = 'https://example.org/ns/v1';
 const cached = { url: URL, source: 'cached', path: '.json-glass/cache/example.org/ns-v1.json', downloadedAt: '2026-12-14T09:00:00Z' };
@@ -75,4 +75,22 @@ test('only unchecked, non-vault URLs are checked unless forced', () => {
     urlsToCheck(uses, () => true, true),
     [URL, 'https://schema.org', 'https://c.example'],
   );
+});
+
+test('an answer is recorded only while its check is the latest', () => {
+  const log = new CheckLog();
+  const finish = log.begin(URL);
+  assert.equal(log.get(URL).status, 'checking');
+  assert.equal(finish({ status: 'current' }), true);
+  assert.equal(log.get(URL).status, 'current');
+
+  const late = log.begin(URL);
+  log.clear();
+  assert.equal(late({ status: 'outdated' }), false, 'another vault was opened');
+  assert.equal(log.get(URL), undefined);
+  const next = log.begin(URL);
+  assert.equal(late({ status: 'outdated' }), false, 'the new vault checks the same URL');
+  assert.equal(next({ status: 'absent' }), true);
+  assert.equal(log.replace(URL, undefined, { status: 'current' }), false);
+  assert.equal(log.get(URL).status, 'absent');
 });

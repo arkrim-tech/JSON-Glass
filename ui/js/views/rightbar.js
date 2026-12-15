@@ -9,7 +9,7 @@ import { checkUrl, downloadRemote, remoteCheck } from '../remote.js';
 import { ACTION_LABELS, describeRemote } from '../remotestatus.js';
 import { settings } from '../settings.js';
 import { bus, state } from '../state.js';
-import { isAbsoluteUrl } from '../vaultconfig.js';
+import { isAbsoluteUrl, mappedPath, withoutFragment } from '../vaultconfig.js';
 import { openFile, revealRange, treeOf } from '../workspace.js';
 import { renderTree } from './treeview.js';
 
@@ -216,7 +216,7 @@ function jsonLdLine(analysis, actions) {
   if (!analysis.jsonLd) return statusLine('off', 'JSON-LD', analysis.validJson ? 'Not a JSON-LD document (no @context)' : 'Not checked');
   const unavailable = analysis.problems.find((p) => p.code === 'json-ld/context-unavailable');
   if (unavailable) {
-    const mapped = state.config.contexts?.[unavailable.resource];
+    const mapped = mappedPath(state.config, unavailable.resource ?? '');
     const summary = mapped ? `Skipped: the local copy ${mapped} could not be loaded` : 'Skipped: the context is not available offline';
     return unavailableLine('warning', 'JSON-LD', summary, unavailable.resource, actions);
   }
@@ -241,9 +241,9 @@ function unavailableLine(tone, label, summary, url, actions, ...extra) {
   const mappable = Boolean(url) && isAbsoluteUrl(url) && !url.startsWith('vault:');
   const detail = h('span', {}, summary, url ? h('code.status-url', { title: url }, url) : null);
   const link = (text, run) => h('button.link-button', { type: 'button', onclick: run }, text);
-  const mapped = mappable && state.config.contexts?.[url];
+  const mapped = mappable && mappedPath(state.config, url);
   const buttons = mappable ? [link(mapped ? 'Change local copy…' : 'Map to a vault file…', () => actions.chooseLocalCopy(url))] : [];
-  const settingsButton = link('Vault settings…', () => actions.openVaultSettings(mappable && !mapped ? { addContextUrl: url } : {}));
+  const settingsButton = link('Vault settings…', () => actions.openVaultSettings(mappable && !mapped ? { addContextUrl: withoutFragment(url) } : {}));
   return statusLine(tone, label, detail, ...buttons, ...extra, settingsButton);
 }
 

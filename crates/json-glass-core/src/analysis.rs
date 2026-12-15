@@ -233,12 +233,13 @@ impl VaultFetch {
         self.config.contexts.get(cache::cache_key(uri)).or_else(|| self.config.contexts.get(uri)).cloned()
     }
 
-    /// Returns the cached copy's path for `uri`, recording the use.
+    /// Returns the cached copy's path for `uri`, recording the use. A copy that was edited or
+    /// deleted since its download is ignored.
     fn cached(&self, uri: &str) -> Option<String> {
         let index = self.cache.get_or_init(|| CacheIndex::load_from_disk(&self.vault).0);
-        let entry = index.get(uri)?;
-        self.record(uri, RemoteSource::Cached, Some(entry.path.clone()), Some(entry.downloaded_at.clone()));
-        Some(entry.path.clone())
+        let entry = index.verified_entry_from_disk(&self.vault, uri)?;
+        self.record(uri, RemoteSource::Cached, Some(entry.path.clone()), Some(entry.downloaded_at));
+        Some(entry.path)
     }
 
     /// Records one use of a remote URL; later uses of the same URL are ignored.
@@ -649,6 +650,29 @@ mod tests {
             [("json-ld/undefined-term", 1)],
             "the cached copy, not the bundled one, defines the terms"
         );
+    }
+
+    #[test]
+    fn an_edited_or_deleted_cached_copy_falls_back_to_the_bundled_one() {
+        let (dir, vault, config) = sample();
+        let text = r#"{"@context":"https://schema.org#v","name":"A","jobTitle":"B"}"#;
+        let entry =
+            cache_copy(&vault, "https://schema.org", r#"{"@context":{"name":"http://example.org/n"}}"#);
+        let source = |vault: &Vault| analyze(vault, &config, "doc.json", text).remote[0].source;
+        assert_eq!(source(&vault), RemoteSource::Cached);
+        fs::write(dir.path().join(&entry.path), r#"{"@context":{}}"#).unwrap();
+        assert_eq!(source(&vault), RemoteSource::Bundled);
+        fs::remove_file(dir.path().join(&entry.path)).unwrap();
+        let analysis = analyze(&vault, &config, "doc.json", text);
+        assert_eq!(sources(&analysis), [("https://schema.org", RemoteSource::Bundled)]);
+        assert_eq!(codes(&analysis), []);
+    }
+
+    #[test]
+    fn an_upper_case_scheme_is_still_a_linked_vocabulary() {
+        let (_dir, vault, config) = sample();
+        let analysis = analyze(&vault, &config, "doc.json", r#"{"@context":"HTTPS://nowhere.example/c"}"#);
+        assert_eq!(sources(&analysis), [("HTTPS://nowhere.example/c", RemoteSource::Missing)]);
     }
 
     #[test]

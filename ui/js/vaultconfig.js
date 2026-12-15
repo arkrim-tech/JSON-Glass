@@ -13,7 +13,7 @@
 
 /**
  * @typedef {object} SchemaRow One schema rule being edited.
- * @property {string} patterns File patterns, separated by commas or new lines.
+ * @property {string} patterns File patterns as {@link joinPatterns} writes them.
  * @property {string} schema Vault path of the schema file.
  */
 
@@ -45,7 +45,7 @@
  */
 export function toDraft(config) {
   return {
-    schemas: (config.schemas ?? []).map((rule) => ({ patterns: rule.fileMatch.join(', '), schema: rule.schema })),
+    schemas: (config.schemas ?? []).map((rule) => ({ patterns: joinPatterns(rule.fileMatch), schema: rule.schema })),
     contexts: Object.entries(config.contexts ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([url, path]) => ({ url, path })),
@@ -53,16 +53,45 @@ export function toDraft(config) {
 }
 
 /**
+ * Writes patterns as one editable text, separated by commas.
+ *
+ * A backslash marks a comma, new line or backslash that belongs to a pattern, and a space at
+ * a pattern's start or end, so {@link splitPatterns} gives back exactly the same patterns.
+ *
+ * @param {string[]} patterns The patterns.
+ * @returns {string} The text for the patterns field.
+ */
+export function joinPatterns(patterns) {
+  return patterns.map((pattern) => pattern.replace(/[\\,\n]|^\s|\s$/g, '\\$&')).join(', ');
+}
+
+/**
  * Splits a patterns field into its patterns.
+ *
+ * A backslash before a comma, white space or another backslash makes that character part of
+ * the pattern; before anything else it stands for itself.
  *
  * @param {string} text Patterns separated by commas or new lines.
  * @returns {string[]} The trimmed, non-empty patterns.
  */
 export function splitPatterns(text) {
-  return text
-    .split(/[,\n]/)
-    .map((pattern) => pattern.trim())
-    .filter(Boolean);
+  const patterns = [];
+  let current = '';
+  // Length of `current` up to its last escaped character, which trimming must keep.
+  let kept = 0;
+  for (const [token] of `${text}\n`.matchAll(/\\[\\,\s]|[^]/g)) {
+    if (token === ',' || token === '\n') {
+      patterns.push(current.slice(0, kept) + current.slice(kept).trimEnd());
+      current = '';
+      kept = 0;
+    } else if (token.length === 2) {
+      current += token[1];
+      kept = current.length;
+    } else if (current || token.trim()) {
+      current += token;
+    }
+  }
+  return patterns.filter(Boolean);
 }
 
 /**
@@ -116,7 +145,31 @@ export function isAbsoluteUrl(url) {
 }
 
 /**
+ * Removes a URL's fragment, which never changes the document it names. The host looks
+ * mappings up without it.
+ *
+ * @param {string} url The URL.
+ * @returns {string} The URL up to its `#`.
+ */
+export function withoutFragment(url) {
+  return url.split('#')[0];
+}
+
+/**
+ * Returns the vault file a remote URL is mapped to, found the way the host finds it: without
+ * the fragment first, then exactly as written.
+ *
+ * @param {VaultConfig} config The vault settings.
+ * @param {string} url The remote URL a document refers to.
+ * @returns {string|undefined} The vault path, or `undefined` when the URL is not mapped.
+ */
+export function mappedPath(config, url) {
+  return config.contexts?.[withoutFragment(url)] ?? config.contexts?.[url];
+}
+
+/**
  * Returns new settings with `url` mapped to `path`, replacing an earlier mapping of `url`.
+ * The mapping is stored without the URL's fragment.
  *
  * @param {VaultConfig} config The current settings.
  * @param {string} url The remote URL.
@@ -124,7 +177,10 @@ export function isAbsoluteUrl(url) {
  * @returns {VaultConfig} The changed settings; `config` is left as it was.
  */
 export function withContextMapping(config, url, path) {
-  return { schemas: config.schemas ?? [], contexts: { ...(config.contexts ?? {}), [url]: path } };
+  const contexts = { ...(config.contexts ?? {}) };
+  delete contexts[url];
+  contexts[withoutFragment(url)] = path;
+  return { schemas: config.schemas ?? [], contexts };
 }
 
 /**
