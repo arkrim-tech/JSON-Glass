@@ -18,6 +18,7 @@
 //! gets warnings for the IRIs it defines.
 
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use json_ld::json_syntax::JsonValue;
 use json_ld::rdf_syntax::{Iri, IriBuf, IriRef};
@@ -56,70 +57,20 @@ struct TermDefinition {
     prefix: Option<bool>,
 }
 
-/// The terms, prefixes and `@vocab` in effect at one place in a document.
-#[derive(Debug, Clone, Default)]
-struct ContextMap {
-    /// Term definitions by term.
-    terms: HashMap<String, TermDefinition>,
-    /// The `@vocab` mapping as written.
-    vocab: Option<String>,
+/// What one or more consecutive context objects define. Layers are shared, never copied.
+#[derive(Debug, Default)]
+struct Layer {
+    /// Term definitions by term, `None` for a term this layer removes.
+    terms: HashMap<String, Option<TermDefinition>>,
+    /// The `@vocab` mapping as written, `Some(None)` when this layer removes it.
+    vocab: Option<Option<String>>,
 }
 
-/// Reads remote contexts for [`ContextMap::add`], each URL once and at most
-/// [`MAX_CONTEXTS`] of them. A context that cannot be loaded counts as empty: expansion has
-/// already reported it.
-struct Loader<'a> {
-    /// Where contexts come from.
-    fetch: &'a dyn Fetch,
-    /// The `@context` value of each URL read so far, `None` when it could not be read.
-    loaded: HashMap<String, Option<Value>>,
-}
-
-impl Loader<'_> {
-    /// Returns the `@context` value of the context document at `url`.
-    fn context(&mut self, url: &str) -> Option<Value> {
-        if let Some(loaded) = self.loaded.get(url) {
-            return loaded.clone();
-        }
-        if self.loaded.len() >= MAX_CONTEXTS {
-            return None;
-        }
-        let context = self
-            .fetch
-            .fetch_context(url)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|mut document| document.get_mut("@context").map(Value::take));
-        self.loaded.insert(url.to_owned(), context.clone());
-        context
-    }
-}
-
-impl ContextMap {
-    /// Adds one context value (a URL, an object, `null` or an array of them), later
-    /// definitions replacing earlier ones.
-    fn add(&mut self, context: &Value, base: Option<&Iri>, loader: &mut Loader<'_>, depth: usize) {
-        if depth > MAX_DEPTH {
-            return;
-        }
-        match context {
-            Value::Array(items) => items.iter().for_each(|item| self.add(item, base, loader, depth)),
-            Value::String(reference) => {
-                let Some(url) = resolve(reference, base) else { return };
-                let Some(inner) = loader.context(&url) else { return };
-                let inner_base = IriBuf::new(url).ok();
-                self.add(&inner, inner_base.as_deref(), loader, depth + 1);
-            }
-            Value::Object(members) => members.iter().for_each(|(key, value)| self.define(key, value)),
-            Value::Null => *self = Self::default(),
-            _ => {}
-        }
-    }
-
+impl Layer {
     /// Records one member of a context object.
     fn define(&mut self, key: &str, value: &Value) {
         if key == "@vocab" {
-            self.vocab = value.as_str().map(str::to_owned);
+            self.vocab = Some(value.as_str().map(str::to_owned));
             return;
         }
         if key.starts_with('@') {
@@ -130,21 +81,131 @@ impl ContextMap {
         };
         let definition = match value {
             Value::String(id) => {
-                TermDefinition { id: Some(id.clone()), simple: true, ..TermDefinition::default() }
+                Some(TermDefinition { id: Some(id.clone()), simple: true, ..TermDefinition::default() })
             }
-            Value::Object(members) => TermDefinition {
+            Value::Object(members) => Some(TermDefinition {
                 id: text(members, "@id"),
                 reverse: text(members, "@reverse"),
                 coercion: text(members, "@type"),
                 simple: false,
                 prefix: members.get("@prefix").and_then(Value::as_bool),
-            },
-            _ => {
-                self.terms.remove(key);
-                return;
-            }
+            }),
+            _ => None,
         };
         self.terms.insert(key.to_owned(), definition);
+    }
+}
+
+/// One step of applying a context value.
+#[derive(Debug)]
+enum Step {
+    /// `null`: forget everything inherited.
+    Reset,
+    /// Definitions written in the context itself.
+    Define(Rc<Layer>),
+    /// The context document at this absolute URL.
+    Import(String),
+}
+
+/// Reads a context value (a URL, an object, `null` or an array of them) into steps.
+/// Consecutive objects share one layer, so the number of layers stays small.
+fn steps(context: &Value, base: Option<&Iri>) -> Vec<Step> {
+    let items = match context {
+        Value::Array(items) => items.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    let mut steps = Vec::new();
+    let mut layer = Layer::default();
+    for item in items {
+        let step = match item {
+            Value::Object(members) => {
+                members.iter().for_each(|(key, value)| layer.define(key, value));
+                continue;
+            }
+            Value::Null => Step::Reset,
+            Value::String(reference) => match resolve(reference, base) {
+                Some(url) => Step::Import(url),
+                None => continue,
+            },
+            _ => continue,
+        };
+        steps.push(Step::Define(Rc::new(std::mem::take(&mut layer))));
+        steps.push(step);
+    }
+    steps.push(Step::Define(Rc::new(layer)));
+    steps.retain(
+        |step| !matches!(step, Step::Define(layer) if layer.terms.is_empty() && layer.vocab.is_none()),
+    );
+    steps
+}
+
+/// The terms, prefixes and `@vocab` in effect at one place in a document: the layers of the
+/// contexts that apply there. Extending a copy shares the inherited layers.
+#[derive(Debug, Clone, Default)]
+struct ContextMap {
+    /// The layers, later ones replacing earlier definitions.
+    layers: Vec<Rc<Layer>>,
+}
+
+/// Reads remote contexts for [`ContextMap::add`], each URL once and at most
+/// [`MAX_CONTEXTS`] of them. A context that cannot be loaded counts as empty: expansion has
+/// already reported it.
+struct Loader<'a> {
+    /// Where contexts come from.
+    fetch: &'a dyn Fetch,
+    /// The steps of each URL read so far, `None` when it could not be read.
+    loaded: HashMap<String, Option<Rc<[Step]>>>,
+}
+
+impl Loader<'_> {
+    /// Returns the steps of the context document at `url`. Once the limit is reached, a URL
+    /// not read before is skipped without fetching it.
+    fn context(&mut self, url: &str) -> Option<Rc<[Step]>> {
+        if let Some(loaded) = self.loaded.get(url) {
+            return loaded.clone();
+        }
+        if self.loaded.len() >= MAX_CONTEXTS {
+            return None;
+        }
+        let base = IriBuf::new(url.to_owned()).ok();
+        let context = self
+            .fetch
+            .fetch_context(url)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|document| document.get("@context").map(|c| Rc::from(steps(c, base.as_deref()))));
+        self.loaded.insert(url.to_owned(), context.clone());
+        context
+    }
+}
+
+impl ContextMap {
+    /// Applies the steps of one context value, later definitions replacing earlier ones.
+    fn add(&mut self, steps: &[Step], loader: &mut Loader<'_>, depth: usize) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        for step in steps {
+            match step {
+                Step::Reset => self.layers.clear(),
+                Step::Define(layer) => self.layers.push(Rc::clone(layer)),
+                Step::Import(url) => {
+                    if let Some(inner) = loader.context(url) {
+                        self.add(&inner, loader, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Returns the definition of `term` in effect.
+    fn term(&self, term: &str) -> Option<&TermDefinition> {
+        self.layers.iter().rev().find_map(|layer| layer.terms.get(term))?.as_ref()
+    }
+
+    /// Returns the `@vocab` mapping in effect, as written.
+    fn vocab(&self) -> Option<&str> {
+        self.layers.iter().rev().find_map(|layer| layer.vocab.as_ref())?.as_deref()
     }
 
     /// Expands a property or type: a term, a compact IRI, an absolute IRI or a word under
@@ -160,12 +221,12 @@ impl ContextMap {
 
     /// Returns how `term` coerces its string values, if it defines that.
     fn coercion(&self, term: &str) -> Option<&str> {
-        self.terms.get(term).and_then(|definition| definition.coercion.as_deref())
+        self.term(term).and_then(|definition| definition.coercion.as_deref())
     }
 
     /// Returns the keyword `term` is an alias of, such as `@type` for `"type": "@type"`.
     fn keyword(&self, term: &str) -> Option<&str> {
-        let definition = self.terms.get(term)?;
+        let definition = self.term(term)?;
         definition.id.as_deref().filter(|id| id.starts_with('@') && definition.reverse.is_none())
     }
 
@@ -174,7 +235,7 @@ impl ContextMap {
         if depth > MAX_DEPTH || value.starts_with('@') {
             return None;
         }
-        if vocab && let Some(definition) = self.terms.get(value) {
+        if vocab && let Some(definition) = self.term(value) {
             return self.definition_iri(value, definition, depth + 1);
         }
         if let Some((prefix, suffix)) = value.split_once(':') {
@@ -184,10 +245,10 @@ impl ContextMap {
             if suffix.starts_with("//") {
                 return Some(value.to_owned());
             }
-            let namespace = self.terms.get(prefix).and_then(|d| self.prefix_iri(prefix, d, depth + 1));
+            let namespace = self.term(prefix).and_then(|d| self.prefix_iri(prefix, d, depth + 1));
             return Some(namespace.map_or_else(|| value.to_owned(), |ns| format!("{ns}{suffix}")));
         }
-        let vocab_iri = if vocab { self.vocab.as_deref() } else { None };
+        let vocab_iri = if vocab { self.vocab() } else { None };
         vocab_iri.and_then(|v| self.expand(v, false, depth + 1)).map(|v| format!("{v}{value}"))
     }
 
@@ -210,9 +271,7 @@ impl ContextMap {
         match &definition.id {
             Some(id) => self.expand(id, id != term, depth),
             None if term.contains(':') => self.expand(term, false, depth),
-            None => {
-                self.vocab.as_deref().and_then(|v| self.expand(v, false, depth)).map(|v| format!("{v}{term}"))
-            }
+            None => self.vocab().and_then(|v| self.expand(v, false, depth)).map(|v| format!("{v}{term}")),
         }
     }
 }
@@ -321,30 +380,32 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     /// Walks the document iteratively. Each node is checked with the context in effect there:
-    /// its parent's, extended by its own `@context` when it has one.
+    /// its parent's, extended by its own `@context` when it has one. The stack owns the
+    /// contexts, so each is freed once the nodes it applies to have been walked.
     fn document(&mut self, root: &Node) {
-        let mut maps = vec![ContextMap::default()];
-        let mut stack = vec![(root, String::new(), 0)];
+        let mut stack = vec![(root, String::new(), Rc::new(ContextMap::default()))];
         while let Some((node, pointer, mut scope)) = stack.pop() {
             match &node.kind {
                 Kind::Array(items) => {
                     stack.extend(
-                        items.iter().enumerate().map(|(i, item)| (item, format!("{pointer}/{i}"), scope)),
+                        items
+                            .iter()
+                            .enumerate()
+                            .map(|(i, item)| (item, format!("{pointer}/{i}"), Rc::clone(&scope))),
                     );
                 }
                 Kind::Object(members) => {
                     let context =
                         members.iter().find(|m| m.key == "@context").and_then(|m| self.json(&m.value));
                     if let Some(context) = context {
-                        let mut map = maps[scope].clone();
-                        map.add(&context, self.base, &mut self.loader, 0);
-                        maps.push(map);
-                        scope = maps.len() - 1;
+                        let mut map = ContextMap::clone(&scope);
+                        map.add(&steps(&context, self.base), &mut self.loader, 0);
+                        scope = Rc::new(map);
                     }
                     for member in members {
                         let child = format!("{pointer}/{}", escape_pointer_token(&member.key));
-                        if self.member(&maps[scope], &member.key, member.key_span, &member.value, &child) {
-                            stack.push((&member.value, child, scope));
+                        if self.member(&scope, &member.key, member.key_span, &member.value, &child) {
+                            stack.push((&member.value, child, Rc::clone(&scope)));
                         }
                     }
                 }
@@ -507,11 +568,18 @@ fn unknown_problem(written: &str, iri: &str, term: &UnknownTerm) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::rc::Rc;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use serde_json::json;
 
     use crate::jsonld::validate;
     use crate::problem::Problem;
     use crate::uri::Fetch;
+
+    use super::{ContextMap, Loader, MAX_CONTEXTS, steps};
 
     /// Serves one remote context and the bundled ones.
     struct Remote;
@@ -681,5 +749,70 @@ mod tests {
         let text = r#"{"@context": "https://w3id.org/security/v2", "id": "https://example.org/key/1",
             "owner": "https://example.org/people/ada", "authentication": "https://example.org/key/1#auth"}"#;
         assert_eq!(check(text), []);
+    }
+
+    /// Serves a one-term context for every URL and counts the requests.
+    #[derive(Default)]
+    struct Counting(AtomicUsize);
+
+    impl Fetch for Counting {
+        fn fetch(&self, _uri: &str) -> Result<String, String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(r#"{"@context": {"made": "http://purl.org/dc/terms/created"}}"#.to_owned())
+        }
+    }
+
+    #[test]
+    fn contexts_past_the_limit_are_never_fetched() {
+        let fetch = Counting::default();
+        let mut loader = Loader { fetch: &fetch, loaded: HashMap::new() };
+        for _ in 0..3 {
+            for i in 0..MAX_CONTEXTS + 2 {
+                let loaded = loader.context(&format!("https://example.org/{i}"));
+                assert_eq!(loaded.is_some(), i < MAX_CONTEXTS);
+            }
+        }
+        assert_eq!(fetch.0.load(Ordering::Relaxed), MAX_CONTEXTS);
+    }
+
+    #[test]
+    fn embedded_contexts_share_inherited_and_remote_definitions() {
+        let fetch = Counting::default();
+        let mut loader = Loader { fetch: &fetch, loaded: HashMap::new() };
+        let mut parent = ContextMap::default();
+        parent.add(&steps(&json!({"a": "https://example.org/a"}), None), &mut loader, 0);
+        let context = json!(["https://example.org/ctx", {"b": "https://example.org/b"}, {"a": null}]);
+        let mut children = [parent.clone(), parent.clone()];
+        for child in &mut children {
+            child.add(&steps(&context, None), &mut loader, 0);
+            assert_eq!(child.layers.len(), 3);
+            assert!(Rc::ptr_eq(&child.layers[0], &parent.layers[0]));
+        }
+        assert!(Rc::ptr_eq(&children[0].layers[1], &children[1].layers[1]));
+        assert_eq!(fetch.0.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn an_embedded_context_can_remove_inherited_definitions_for_its_node_only() {
+        let text = r#"{"@context": {"@vocab": "http://www.w3.org/ns/prov#", "made": "http://purl.org/dc/terms/creatd"},
+            "made": "x",
+            "value": [
+                {"@context": {"made": null}, "made": "x", "generatd": "x"},
+                {"@context": {"@vocab": null}, "made": "x", "generatd": "x"},
+                {"@context": null, "made": "x", "generatd": "x"},
+                {"made": "x", "generatd": "x"}
+            ]}"#;
+        let pointers: Vec<String> = check(text).into_iter().map(|(pointer, _)| pointer).collect();
+        assert_eq!(
+            pointers,
+            [
+                "/@context/made",
+                "/made",
+                "/value/0/generatd",
+                "/value/1/made",
+                "/value/3/made",
+                "/value/3/generatd"
+            ]
+        );
     }
 }
