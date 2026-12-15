@@ -239,6 +239,8 @@ const TESTS = [
       const text = await s.execute(page.rightBar);
       assert.match(text, /1 warning/);
       assert.match(text, /which is not defined by PROV-O\. Did you mean "prov:wasGeneratedBy"\?/);
+      await runCommand(s, 'close tab');
+      await s.waitFor('the tab to close', 'return !document.querySelector(\'.tab[data-path="linked-data/provenance.jsonld"]\')');
     },
   ],
   [

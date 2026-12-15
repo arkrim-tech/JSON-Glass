@@ -18,7 +18,9 @@ are unmodified copies, in [`crates/json-glass-core/contexts`](./crates/json-glas
 
 [`crates/json-glass-core/vocabularies/terms.json`](./crates/json-glass-core/vocabularies/terms.json)
 lists the term names (local names only) that each vocabulary defines, extracted by
-[`scripts/vocabularies.mjs`](./scripts/vocabularies.mjs) from the published RDF named in the file.
+[`scripts/vocabularies.mjs`](./scripts/vocabularies.mjs) from the published RDF named in the file, plus the terms the bundled security and schema.org
+contexts map into those vocabularies. The XML Schema datatype names come from the
+specification.
 
 | Vocabulary                                                                                                                 | Publisher                        | Licence                                                                                  |
 | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------- |

@@ -7,10 +7,12 @@
 //! 1. The standard expansion says which IRIs a document really uses as properties, types and
 //!    node identifiers. Only those are reported, so the approximations below cannot invent
 //!    problems.
-//! 2. To point at the text that produced an IRI, the document's top-level `@context` is read
-//!    into a simple term map (term → IRI, prefixes, `@vocab`, `@id`/`@vocab` coercion) and the
-//!    source is walked with it. Scoped and nested contexts are not modelled; an IRI that cannot
-//!    be traced to the source is reported on the `@context` instead.
+//! 2. To point at the text that produced an IRI, the source is walked with a simple term map
+//!    (term → IRI, prefixes following the JSON-LD 1.1 prefix rules, `@vocab`, `@reverse`,
+//!    `@id`/`@vocab` coercion and keyword aliases such as `"type": "@type"`). Every embedded
+//!    `@context` (on the top-level node, on each item of a top-level array, or on any nested
+//!    node) applies to its node and the nodes inside it. Type- and property-scoped contexts are
+//!    not modelled; an IRI that cannot be traced to the source is reported on the `@context`.
 //!
 //! Term definitions in an inline `@context` are checked as well, so a context document itself
 //! gets warnings for the IRIs it defines.
@@ -19,7 +21,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use json_ld::json_syntax::JsonValue;
 use json_ld::rdf_syntax::{Iri, IriBuf, IriRef};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::cst::{self, Kind, LineIndex, Node, Span, escape_pointer_token};
 use crate::problem::{Problem, Severity, Source};
@@ -29,23 +31,33 @@ use crate::vocabulary::{UnknownTerm, unknown_term};
 /// How deep remote contexts may import each other, and how far term definitions may chain.
 const MAX_DEPTH: usize = 8;
 
-/// The most remote contexts read for one document.
+/// The most distinct remote contexts read for one document.
 const MAX_CONTEXTS: usize = 32;
 
 /// The problem code for an IRI its vocabulary does not define.
 const CODE: &str = "json-ld/unknown-vocabulary-term";
+
+/// The characters an IRI must end with for a simple term to act as a prefix (JSON-LD 1.1,
+/// Create Term Definition, step 14.2.3: the RFC 3987 gen-delims).
+const GEN_DELIMS: [char; 7] = [':', '/', '?', '#', '[', ']', '@'];
 
 /// One term definition, unexpanded.
 #[derive(Debug, Clone, Default)]
 struct TermDefinition {
     /// The `@id` as written (or the whole string value), if any.
     id: Option<String>,
+    /// The `@reverse` property as written, if any.
+    reverse: Option<String>,
     /// The `@type` coercion as written, such as `@id` or `xsd:dateTime`.
     coercion: Option<String>,
+    /// `true` for the plain string form, which may act as a prefix by default.
+    simple: bool,
+    /// An explicit `@prefix` flag.
+    prefix: Option<bool>,
 }
 
-/// The terms, prefixes and `@vocab` of a document's top-level context.
-#[derive(Debug, Default)]
+/// The terms, prefixes and `@vocab` in effect at one place in a document.
+#[derive(Debug, Clone, Default)]
 struct ContextMap {
     /// Term definitions by term.
     terms: HashMap<String, TermDefinition>,
@@ -53,40 +65,50 @@ struct ContextMap {
     vocab: Option<String>,
 }
 
-impl ContextMap {
-    /// Reads `context` (a URL, an object or an array of them), loading remote contexts
-    /// through `fetch`. A context that cannot be loaded is skipped: expansion has already
-    /// reported it.
-    fn load(context: &Value, base: Option<&Iri>, fetch: &dyn Fetch) -> Self {
-        let mut map = Self::default();
-        let mut budget = MAX_CONTEXTS;
-        map.add(context, base, fetch, 0, &mut budget);
-        map
-    }
+/// Reads remote contexts for [`ContextMap::add`], each URL once and at most
+/// [`MAX_CONTEXTS`] of them. A context that cannot be loaded counts as empty: expansion has
+/// already reported it.
+struct Loader<'a> {
+    /// Where contexts come from.
+    fetch: &'a dyn Fetch,
+    /// The `@context` value of each URL read so far, `None` when it could not be read.
+    loaded: HashMap<String, Option<Value>>,
+}
 
-    /// Adds one context value, later definitions replacing earlier ones.
-    fn add(
-        &mut self,
-        context: &Value,
-        base: Option<&Iri>,
-        fetch: &dyn Fetch,
-        depth: usize,
-        budget: &mut usize,
-    ) {
+impl Loader<'_> {
+    /// Returns the `@context` value of the context document at `url`.
+    fn context(&mut self, url: &str) -> Option<Value> {
+        if let Some(loaded) = self.loaded.get(url) {
+            return loaded.clone();
+        }
+        if self.loaded.len() >= MAX_CONTEXTS {
+            return None;
+        }
+        let context = self
+            .fetch
+            .fetch_context(url)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|mut document| document.get_mut("@context").map(Value::take));
+        self.loaded.insert(url.to_owned(), context.clone());
+        context
+    }
+}
+
+impl ContextMap {
+    /// Adds one context value (a URL, an object, `null` or an array of them), later
+    /// definitions replacing earlier ones.
+    fn add(&mut self, context: &Value, base: Option<&Iri>, loader: &mut Loader<'_>, depth: usize) {
         if depth > MAX_DEPTH {
             return;
         }
         match context {
-            Value::Array(items) => items.iter().for_each(|item| self.add(item, base, fetch, depth, budget)),
-            Value::String(reference) if *budget > 0 => {
-                *budget -= 1;
+            Value::Array(items) => items.iter().for_each(|item| self.add(item, base, loader, depth)),
+            Value::String(reference) => {
                 let Some(url) = resolve(reference, base) else { return };
-                let Ok(text) = fetch.fetch_context(&url) else { return };
-                let Ok(document) = serde_json::from_str::<Value>(&text) else { return };
-                if let Some(inner) = document.get("@context") {
-                    let inner_base = IriBuf::new(url).ok();
-                    self.add(inner, inner_base.as_deref(), fetch, depth + 1, budget);
-                }
+                let Some(inner) = loader.context(&url) else { return };
+                let inner_base = IriBuf::new(url).ok();
+                self.add(&inner, inner_base.as_deref(), loader, depth + 1);
             }
             Value::Object(members) => members.iter().for_each(|(key, value)| self.define(key, value)),
             Value::Null => *self = Self::default(),
@@ -103,11 +125,19 @@ impl ContextMap {
         if key.starts_with('@') {
             return;
         }
+        let text = |members: &Map<String, Value>, name: &str| {
+            members.get(name).and_then(Value::as_str).map(str::to_owned)
+        };
         let definition = match value {
-            Value::String(id) => TermDefinition { id: Some(id.clone()), coercion: None },
+            Value::String(id) => {
+                TermDefinition { id: Some(id.clone()), simple: true, ..TermDefinition::default() }
+            }
             Value::Object(members) => TermDefinition {
-                id: members.get("@id").and_then(Value::as_str).map(str::to_owned),
-                coercion: members.get("@type").and_then(Value::as_str).map(str::to_owned),
+                id: text(members, "@id"),
+                reverse: text(members, "@reverse"),
+                coercion: text(members, "@type"),
+                simple: false,
+                prefix: members.get("@prefix").and_then(Value::as_bool),
             },
             _ => {
                 self.terms.remove(key);
@@ -133,6 +163,12 @@ impl ContextMap {
         self.terms.get(term).and_then(|definition| definition.coercion.as_deref())
     }
 
+    /// Returns the keyword `term` is an alias of, such as `@type` for `"type": "@type"`.
+    fn keyword(&self, term: &str) -> Option<&str> {
+        let definition = self.terms.get(term)?;
+        definition.id.as_deref().filter(|id| id.starts_with('@') && definition.reverse.is_none())
+    }
+
     /// Expands `value` as the JSON-LD IRI expansion algorithm would, as far as this map knows.
     fn expand(&self, value: &str, vocab: bool, depth: usize) -> Option<String> {
         if depth > MAX_DEPTH || value.starts_with('@') {
@@ -148,19 +184,29 @@ impl ContextMap {
             if suffix.starts_with("//") {
                 return Some(value.to_owned());
             }
-            return match self.terms.get(prefix) {
-                Some(definition) => {
-                    self.definition_iri(prefix, definition, depth + 1).map(|ns| format!("{ns}{suffix}"))
-                }
-                None => Some(value.to_owned()),
-            };
+            let namespace = self.terms.get(prefix).and_then(|d| self.prefix_iri(prefix, d, depth + 1));
+            return Some(namespace.map_or_else(|| value.to_owned(), |ns| format!("{ns}{suffix}")));
         }
         let vocab_iri = if vocab { self.vocab.as_deref() } else { None };
         vocab_iri.and_then(|v| self.expand(v, false, depth + 1)).map(|v| format!("{v}{value}"))
     }
 
-    /// Returns the IRI a term definition maps `term` to.
+    /// Returns the IRI `term` stands for when used as the prefix of a compact IRI, or `None`
+    /// when JSON-LD 1.1 does not let it act as one: an explicit `@prefix` decides; otherwise
+    /// only a plain string definition of a term without `:` or `/` whose IRI ends with a
+    /// gen-delim character qualifies.
+    fn prefix_iri(&self, term: &str, definition: &TermDefinition, depth: usize) -> Option<String> {
+        let iri = self.definition_iri(term, definition, depth)?;
+        let by_default = definition.simple && !term.contains([':', '/']) && iri.ends_with(GEN_DELIMS);
+        definition.prefix.unwrap_or(by_default).then_some(iri)
+    }
+
+    /// Returns the IRI a term definition maps `term` to: its `@reverse` property, its `@id`,
+    /// or the term itself as a compact IRI or under `@vocab`.
     fn definition_iri(&self, term: &str, definition: &TermDefinition, depth: usize) -> Option<String> {
+        if let Some(reverse) = &definition.reverse {
+            return self.expand(reverse, reverse != term, depth);
+        }
         match &definition.id {
             Some(id) => self.expand(id, id != term, depth),
             None if term.contains(':') => self.expand(term, false, depth),
@@ -192,11 +238,17 @@ pub fn problems(
 ) -> Vec<Problem> {
     let unknown: BTreeSet<String> =
         expanded_iris(expanded).into_iter().filter(|iri| unknown_term(iri).is_some()).collect();
-    let context = serde_json::from_str::<Value>(text).ok().and_then(|v| v.get("@context").cloned());
-    let map = context.map(|c| ContextMap::load(&c, base, fetch)).unwrap_or_default();
-    let mut walk =
-        Walk { text, index, map: &map, unknown: &unknown, reported: BTreeSet::new(), problems: Vec::new() };
-    walk.node(root, String::new());
+    let loader = Loader { fetch, loaded: HashMap::new() };
+    let mut walk = Walk {
+        text,
+        index,
+        base,
+        loader,
+        unknown: &unknown,
+        reported: BTreeSet::new(),
+        problems: Vec::new(),
+    };
+    walk.document(root);
     let untraced: Vec<&String> = unknown.iter().filter(|iri| !walk.reported.contains(*iri)).collect();
     let (pointer, span) = context_location(root);
     for iri in untraced {
@@ -255,8 +307,10 @@ struct Walk<'a> {
     text: &'a str,
     /// Turns spans into positions.
     index: &'a LineIndex<'a>,
-    /// The document's top-level context.
-    map: &'a ContextMap,
+    /// The document's IRI, for relative context references.
+    base: Option<&'a Iri>,
+    /// Reads remote contexts.
+    loader: Loader<'a>,
     /// IRIs the expansion uses that their vocabulary does not define.
     unknown: &'a BTreeSet<String>,
     /// IRIs already reported somewhere.
@@ -266,19 +320,31 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// Walks the document from `start`, iteratively.
-    fn node(&mut self, start: &Node, pointer: String) {
-        let mut stack = vec![(start, pointer)];
-        while let Some((node, pointer)) = stack.pop() {
+    /// Walks the document iteratively. Each node is checked with the context in effect there:
+    /// its parent's, extended by its own `@context` when it has one.
+    fn document(&mut self, root: &Node) {
+        let mut maps = vec![ContextMap::default()];
+        let mut stack = vec![(root, String::new(), 0)];
+        while let Some((node, pointer, mut scope)) = stack.pop() {
             match &node.kind {
                 Kind::Array(items) => {
-                    stack.extend(items.iter().enumerate().map(|(i, item)| (item, format!("{pointer}/{i}"))));
+                    stack.extend(
+                        items.iter().enumerate().map(|(i, item)| (item, format!("{pointer}/{i}"), scope)),
+                    );
                 }
                 Kind::Object(members) => {
+                    let context =
+                        members.iter().find(|m| m.key == "@context").and_then(|m| self.json(&m.value));
+                    if let Some(context) = context {
+                        let mut map = maps[scope].clone();
+                        map.add(&context, self.base, &mut self.loader, 0);
+                        maps.push(map);
+                        scope = maps.len() - 1;
+                    }
                     for member in members {
                         let child = format!("{pointer}/{}", escape_pointer_token(&member.key));
-                        if self.member(&member.key, member.key_span, &member.value, &child) {
-                            stack.push((&member.value, child));
+                        if self.member(&maps[scope], &member.key, member.key_span, &member.value, &child) {
+                            stack.push((&member.value, child, scope));
                         }
                     }
                 }
@@ -288,34 +354,35 @@ impl Walk<'_> {
     }
 
     /// Checks one object member and returns whether its value should be walked.
-    fn member(&mut self, key: &str, key_span: Span, value: &Node, pointer: &str) -> bool {
-        match key {
+    fn member(&mut self, map: &ContextMap, key: &str, key_span: Span, value: &Node, pointer: &str) -> bool {
+        let keyword = if key.starts_with('@') { key } else { map.keyword(key).unwrap_or(key) };
+        match keyword {
             "@context" => {
-                self.definitions(value, pointer);
+                self.definitions(map, value, pointer);
                 false
             }
             "@type" => {
-                self.values(value, pointer, true);
+                self.values(map, value, pointer, true);
                 false
             }
             "@id" => {
-                self.values(value, pointer, false);
+                self.values(map, value, pointer, false);
                 false
             }
             "@value" => false,
-            key if key.starts_with('@') => true,
-            key => {
-                if let Some(iri) = self.map.vocab_iri(key).filter(|iri| self.unknown.contains(iri)) {
+            keyword if keyword.starts_with('@') => true,
+            _ => {
+                if let Some(iri) = map.vocab_iri(key).filter(|iri| self.unknown.contains(iri)) {
                     self.report(key, &iri, pointer, key_span);
                 }
-                match self.map.coercion(key) {
+                match map.coercion(key) {
                     Some("@json") => false,
                     Some("@id") => {
-                        self.values(value, pointer, false);
+                        self.values(map, value, pointer, false);
                         true
                     }
                     Some("@vocab") => {
-                        self.values(value, pointer, true);
+                        self.values(map, value, pointer, true);
                         true
                     }
                     _ => true,
@@ -325,16 +392,10 @@ impl Walk<'_> {
     }
 
     /// Checks a string, or the strings of an array, used as IRIs.
-    fn values(&mut self, value: &Node, pointer: &str, vocab: bool) {
-        let items: Vec<(&Node, String)> = match &value.kind {
-            Kind::Array(items) => {
-                items.iter().enumerate().map(|(i, item)| (item, format!("{pointer}/{i}"))).collect()
-            }
-            _ => vec![(value, pointer.to_owned())],
-        };
-        for (item, pointer) in items {
+    fn values(&mut self, map: &ContextMap, value: &Node, pointer: &str, vocab: bool) {
+        for (item, pointer) in items_of(value, pointer) {
             let Some(written) = self.string(item) else { continue };
-            let iri = if vocab { self.map.vocab_iri(&written) } else { self.map.id_iri(&written) };
+            let iri = if vocab { map.vocab_iri(&written) } else { map.id_iri(&written) };
             if let Some(iri) = iri.filter(|iri| self.unknown.contains(iri)) {
                 self.report(&written, &iri, &pointer, item.span);
             }
@@ -343,24 +404,19 @@ impl Walk<'_> {
 
     /// Checks the term definitions of an inline context: every IRI a definition maps to, and
     /// every type it coerces to. These are reported whether or not the document uses them.
-    fn definitions(&mut self, context: &Node, pointer: &str) {
-        let objects: Vec<(&Node, String)> = match &context.kind {
-            Kind::Array(items) => {
-                items.iter().enumerate().map(|(i, item)| (item, format!("{pointer}/{i}"))).collect()
-            }
-            _ => vec![(context, pointer.to_owned())],
-        };
-        for (object, pointer) in objects {
+    /// `map` already includes this context.
+    fn definitions(&mut self, map: &ContextMap, context: &Node, pointer: &str) {
+        for (object, pointer) in items_of(context, pointer) {
             let Kind::Object(members) = &object.kind else { continue };
             for member in members.iter().filter(|m| !m.key.starts_with('@')) {
                 let child = format!("{pointer}/{}", escape_pointer_token(&member.key));
-                self.definition(&member.key, member.key_span, &member.value, &child);
+                self.definition(map, &member.key, member.key_span, &member.value, &child);
             }
         }
     }
 
     /// Checks one term definition.
-    fn definition(&mut self, term: &str, key_span: Span, value: &Node, pointer: &str) {
+    fn definition(&mut self, map: &ContextMap, term: &str, key_span: Span, value: &Node, pointer: &str) {
         let mut checks = Vec::new();
         match &value.kind {
             Kind::String => checks.push((value, pointer.to_owned(), false)),
@@ -369,12 +425,12 @@ impl Walk<'_> {
                     let child = format!("{pointer}/{}", escape_pointer_token(&member.key));
                     match member.key.as_str() {
                         "@id" => checks.push((&member.value, child, false)),
-                        "@type" => checks.push((&member.value, child, true)),
+                        "@reverse" | "@type" => checks.push((&member.value, child, true)),
                         _ => {}
                     }
                 }
-                let has_id = members.iter().any(|m| m.key == "@id");
-                if !has_id && let Some(iri) = self.map.expand(term, false, 0) {
+                let explicit = members.iter().any(|m| m.key == "@id" || m.key == "@reverse");
+                if !explicit && let Some(iri) = map.expand(term, true, 0) {
                     self.report_definition(term, &iri, pointer, key_span);
                 }
             }
@@ -382,10 +438,10 @@ impl Walk<'_> {
         }
         for (node, pointer, vocab) in checks {
             let Some(written) = self.string(node) else { continue };
-            let iri = if vocab {
-                self.map.vocab_iri(&written)
+            let iri = if vocab && written != term {
+                map.vocab_iri(&written)
             } else {
-                self.map.expand(&written, written != term, 0)
+                map.expand(&written, false, 0)
             };
             if let Some(iri) = iri {
                 self.report_definition(&written, &iri, &pointer, node.span);
@@ -414,6 +470,21 @@ impl Walk<'_> {
             return None;
         }
         serde_json::from_str(self.text.get(node.span.start..node.span.end)?).ok()
+    }
+
+    /// Decodes any node.
+    fn json(&self, node: &Node) -> Option<Value> {
+        serde_json::from_str(self.text.get(node.span.start..node.span.end)?).ok()
+    }
+}
+
+/// Returns an array's items with their pointers, or the value itself when it is not an array.
+fn items_of<'n>(value: &'n Node, pointer: &str) -> Vec<(&'n Node, String)> {
+    match &value.kind {
+        Kind::Array(items) => {
+            items.iter().enumerate().map(|(i, item)| (item, format!("{pointer}/{i}"))).collect()
+        }
+        _ => vec![(value, pointer.to_owned())],
     }
 }
 
@@ -547,5 +618,68 @@ mod tests {
         let warnings = check(text);
         let pointers: Vec<&str> = warnings.iter().map(|(pointer, _)| pointer.as_str()).collect();
         assert_eq!(pointers, ["/dcterms:creatd", "/premis:fixity/premis:messageDigestAlgorithm"]);
+    }
+
+    #[test]
+    fn keyword_aliases_are_followed_to_their_values() {
+        let text = r#"{"@context": {"prov": "http://www.w3.org/ns/prov#", "type": "@type", "id": "@id"},
+            "id": "prov:nothing", "type": "prov:Entiti"}"#;
+        let pointers: Vec<String> = check(text).into_iter().map(|(pointer, _)| pointer).collect();
+        assert_eq!(pointers, ["/id", "/type"]);
+    }
+
+    #[test]
+    fn each_node_uses_the_context_in_effect_where_it_is() {
+        let text = r#"[
+            {"@context": {"p": "http://www.w3.org/ns/prov#"}, "p:generatd": "x"},
+            {"@context": {"d": "http://purl.org/dc/terms/"}, "d:titel": "y",
+             "d:hasPart": {"@context": {"f": "http://xmlns.com/foaf/0.1/"}, "f:nmae": "z"}}
+        ]"#;
+        let warnings = check(text);
+        let pointers: Vec<&str> = warnings.iter().map(|(pointer, _)| pointer.as_str()).collect();
+        assert_eq!(pointers, ["/0/p:generatd", "/1/d:titel", "/1/d:hasPart/f:nmae"]);
+        assert!(
+            warnings[1].1.starts_with("\"d:titel\" expands to http://purl.org/dc/terms/titel"),
+            "{}",
+            warnings[2].1
+        );
+    }
+
+    #[test]
+    fn reverse_and_implicit_vocab_definitions_are_checked() {
+        let text = r#"{"@context": {
+            "@vocab": "http://www.w3.org/ns/prov#",
+            "prov": "http://www.w3.org/ns/prov#",
+            "madeBy": {"@reverse": "prov:generatd"},
+            "atTme": {"@type": "@id"}
+        }}"#;
+        let pointers: Vec<String> = check(text).into_iter().map(|(pointer, _)| pointer).collect();
+        assert_eq!(pointers, ["/@context/madeBy/@reverse", "/@context/atTme"]);
+    }
+
+    #[test]
+    fn only_terms_that_may_act_as_prefixes_expand_compact_iris() {
+        let text = r#"{"@context": {
+            "dc": {"@id": "http://purl.org/dc/terms/"},
+            "prov": {"@id": "http://www.w3.org/ns/prov#", "@prefix": true}
+        }, "dc:nothing": "kept as the absolute IRI dc:nothing", "prov:nothing": "x"}"#;
+        let pointers: Vec<String> = check(text).into_iter().map(|(pointer, _)| pointer).collect();
+        assert_eq!(pointers, ["/prov:nothing"]);
+    }
+
+    #[test]
+    fn the_bundled_contexts_define_only_known_terms() {
+        for name in ["schema.org.jsonld", "security-v1.jsonld", "security-v2.jsonld", "oapr-v1.jsonld"] {
+            let text =
+                std::fs::read_to_string(format!("{}/contexts/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            assert_eq!(check(&text), Vec::<(String, String)>::new(), "{name}");
+        }
+    }
+
+    #[test]
+    fn legacy_security_terms_from_the_bundled_contexts_are_accepted() {
+        let text = r#"{"@context": "https://w3id.org/security/v2", "id": "https://example.org/key/1",
+            "owner": "https://example.org/people/ada", "authentication": "https://example.org/key/1#auth"}"#;
+        assert_eq!(check(text), []);
     }
 }

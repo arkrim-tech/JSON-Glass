@@ -33,7 +33,8 @@ and CSS with no framework, no runtime dependencies and no build step.
   reported at their position.
 - **Check vocabulary terms**: a property, type or identifier in the namespace of a well-known
   vocabulary must be a term that vocabulary defines, so `prov:wasGeneratedby` gets a warning
-  with _Did you mean "prov:wasGeneratedBy"?_. The bundled term lists cover PROV-O, PREMIS 3 and
+  with _Did you mean "prov:wasGeneratedBy"?_ (a suggestion appears when a defined term is
+  close enough). The bundled term lists cover PROV-O, PREMIS 3 and
   the Library of Congress preservation vocabularies (event type, event outcome, event related
   agent role, cryptographic hash functions), DCMI Metadata Terms and Type Vocabulary, the
   Security Vocabulary, FOAF, Schema.org, SKOS, RDF, RDF Schema and the XML Schema datatypes.
@@ -285,7 +286,11 @@ Reports are written to `reports/`: `cargo-test.txt`, `unit.xml` (JUnit) and
 
 The vocabulary term lists in
 [`crates/json-glass-core/vocabularies/terms.json`](./crates/json-glass-core/vocabularies/terms.json)
-are generated from each vocabulary's published RDF. To refresh them (this downloads the sources):
+are generated from each vocabulary's published RDF, with two exceptions: the XML Schema
+datatypes, which have no RDF and are listed from the specification in the script, and terms that
+a bundled context maps into a vocabulary (the legacy security and schema.org terms), which are
+added so that documents using those contexts get no warnings. To refresh them (this downloads the
+sources):
 
 ```sh
 npm run vocabularies
