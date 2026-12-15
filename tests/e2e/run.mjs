@@ -10,7 +10,9 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,6 +106,95 @@ async function runCommand(session, query) {
   await session.type(KEYS.enter);
   await session.waitFor('the palette to close', 'return !document.querySelector(".palette-overlay")');
 }
+
+/**
+ * A local stand-in for a vocabulary server: serves one JSON-LD context with an ETag and
+ * answers 304 when the copy the app holds is current. Change `body` to publish a new version.
+ */
+const vocabularyServer = {
+  body: '{ "@context": { "name": "http://xmlns.com/foaf/0.1/name" } }\n',
+  requests: 0,
+  /** Requests that named the current version's ETag and were answered 304. */
+  notModified: 0,
+  server: null,
+  url: '',
+
+  /**
+   * Starts listening on a free port of 127.0.0.1.
+   *
+   * @returns {Promise<void>} Resolves when the server accepts connections.
+   */
+  start() {
+    this.server = createServer((request, response) => {
+      this.requests += 1;
+      const etag = `"${createHash('sha256').update(this.body).digest('hex').slice(0, 16)}"`;
+      if (request.headers['if-none-match'] === etag) {
+        this.notModified += 1;
+        return response.writeHead(304).end();
+      }
+      response.writeHead(200, { 'Content-Type': 'application/ld+json', ETag: etag }).end(this.body);
+    });
+    return new Promise((done) =>
+      this.server.listen(0, '127.0.0.1', () => {
+        this.url = `http://127.0.0.1:${this.server.address().port}/ns/people/v1`;
+        done();
+      }),
+    );
+  },
+
+  /**
+   * Stops the server, so that checks meet a refused connection.
+   *
+   * @returns {Promise<void>} Resolves when it is closed.
+   */
+  stop() {
+    return new Promise((done) => (this.server?.listening ? this.server.close(() => done()) : done()));
+  },
+};
+
+/**
+ * Turns the online checks of linked vocabularies on or off in the settings dialog. The
+ * preference outlives the app, so tests set it rather than rely on its default.
+ *
+ * @param {Session} session The WebDriver session.
+ * @param {boolean} on Whether checks run by themselves.
+ * @returns {Promise<void>} Resolves when the setting is applied and the dialog closed.
+ */
+async function setOnlineChecks(session, on) {
+  await session.chord(KEYS.ctrl, ',');
+  await session.waitFor(
+    'the online checks setting',
+    `
+    const toggle = document.querySelector('#setting-check-online-for-updates');
+    if (toggle && toggle.checked !== arguments[0]) toggle.click();
+    return Boolean(toggle);`,
+    [on],
+  );
+  await session.click('.modal .button', 'Done');
+  await session.waitFor('the settings to close', 'return !document.querySelector(".modal")');
+}
+
+/**
+ * Waits until the vault's settings file holds what a test expects. The settings dialog closes
+ * before the file is written.
+ *
+ * @param {string} vault Path of the temporary vault.
+ * @param {string} description What is being waited for, for the failure message.
+ * @param {(config: {schemas: object[], contexts: object}) => boolean} expected Tells whether the settings are right.
+ * @returns {Promise<string>} The file's text.
+ */
+async function waitForConfig(vault, description, expected) {
+  let text = '';
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    text = readFileSync(join(vault, '.json-glass/config.json'), 'utf8');
+    if (expected(JSON.parse(text))) return text;
+    await sleep(100);
+  }
+  throw new Error(`Timed out waiting for ${description}; config.json is ${text}`);
+}
+
+/** Returns the text of the "Linked vocabularies" list. */
+const vocabularyText = 'return document.querySelector(".vocab-card")?.innerText ?? ""';
 
 /** The tests, in order. Each gets the session and the temporary vault's path. */
 const TESTS = [
@@ -348,6 +439,149 @@ const TESTS = [
     },
   ],
   [
+    'warns about an unmapped remote context and maps it to a vault file from the panel',
+    async (s, vault) => {
+      writeFileSync(join(vault, 'linked-data/remote.jsonld'), '{\n  "@context": "https://example.org/ns/people/v1",\n  "name": "Ada"\n}\n');
+      writeFileSync(join(vault, 'linked-data/people.context.jsonld'), '{ "@context": { "name": "http://xmlns.com/foaf/0.1/name" } }\n');
+      await runCommand(s, 'refresh file list');
+      await openFromExplorer(s, 'linked-data/remote.jsonld');
+      const text = await s.execute(page.rightBar);
+      assert.match(text, /Skipped: the context is not available offline/);
+      assert.match(text, /https:\/\/example\.org\/ns\/people\/v1/);
+      assert.match(text, /json-ld\/context-unavailable/);
+      await s.screenshotToDisk(join(REPORTS, '04-unmapped-context.png'));
+      await s.click('.status-line .link-button', 'Map to a vault file');
+      await s.waitFor('the file picker', 'return Boolean(document.querySelector(".palette-input"))');
+      await s.type('people.context');
+      await s.type(KEYS.enter);
+      await s.waitFor('the context to validate', 'return document.querySelector(".sidebar.right").innerText.includes("Valid JSON-LD 1.1")');
+      const config = JSON.parse(readFileSync(join(vault, '.json-glass/config.json'), 'utf8'));
+      assert.equal(config.contexts['https://example.org/ns/people/v1'], 'linked-data/people.context.jsonld');
+      assert.equal(config.schemas.length, 1, 'the schema association is kept');
+    },
+  ],
+  [
+    'edits schema associations and URL mappings in the vault settings dialog',
+    async (s, vault) => {
+      await runCommand(s, 'vault settings');
+      await s.waitFor('the vault settings dialog', 'return Boolean(document.querySelector(".vault-settings .config-row"))');
+      await s.click('.config-add', 'Add URL mapping');
+      await s.click('.modal .button', 'Save');
+      await s.waitFor('the URL error', 'return document.querySelector(".vault-settings")?.innerText.includes("Enter an absolute URL")');
+      // One at a time: removing a row redraws the others, so buttons found earlier are stale.
+      await s.waitFor(
+        'every URL mapping to be removed',
+        `
+        const remove = document.querySelector('.config-row[data-section="contexts"] [aria-label="Remove"]');
+        remove?.click();
+        return !remove;`,
+      );
+      await s.click('.config-add', 'Add schema association');
+      await s.execute(`
+        const select = document.querySelector('.config-row[data-section="schemas"][data-index="1"] select');
+        select.value = 'schemas/person.schema.json';
+        select.dispatchEvent(new Event('change'));`);
+      assert.equal(
+        await s.execute('return document.querySelector(\'.config-row[data-section="schemas"][data-index="1"] input\').value'),
+        'linked-data/remote.jsonld',
+      );
+      await s.click('.modal .button', 'Save');
+      await s.waitFor('the dialog to close', 'return !document.querySelector(".modal")');
+      const config = JSON.parse(await waitForConfig(vault, 'the dialog to be saved', ({ schemas }) => schemas.length === 2));
+      assert.deepEqual(config.contexts, {});
+      assert.deepEqual(config.schemas[1], { fileMatch: ['linked-data/remote.jsonld'], schema: 'schemas/person.schema.json' });
+      await s.waitFor('the context warning to return', 'return document.querySelector(".sidebar.right").innerText.includes("not available offline")');
+      assert.match(await s.execute(page.rightBar), /errors? · person\.schema\.json/, 'the new association applies');
+    },
+  ],
+  [
+    'opens config.json from the dialog, creating it when missing, and keeps its tab current',
+    async (s, vault) => {
+      const file = join(vault, '.json-glass/config.json');
+      const tab = 'return document.querySelector(".tab.active")?.dataset.path';
+      rmSync(file);
+      await runCommand(s, 'vault settings');
+      await s.click('.config-add', 'Add URL mapping');
+      await s.execute(`
+        const input = document.querySelector('.config-row[data-section="contexts"] input');
+        input.value = 'https://example.org/draft';
+        input.dispatchEvent(new Event('input'));`);
+      await s.click('.modal .button', 'Edit config.json');
+      await s.waitFor('the question', 'return document.querySelector(".modal")?.innerText.includes("Discard changes?")');
+      await s.click('.modal .button', 'Cancel');
+      await s.waitFor(
+        'the dialog with its draft',
+        `return document.querySelector('.vault-settings .config-row[data-section="contexts"] input')?.value === 'https://example.org/draft'`,
+      );
+      await s.click('.modal .button', 'Edit config.json');
+      await s.waitFor('the question again', 'return document.querySelector(".modal")?.innerText.includes("Discard changes?")');
+      await s.click('.modal .button', 'Discard');
+      await s.waitFor('the settings file', `${tab} === '.json-glass/config.json'`);
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).schemas.length, 2, 'the settings in use were written');
+
+      await runCommand(s, 'vault settings');
+      await s.execute('document.querySelector(\'.config-row[data-section="schemas"][data-index="1"] [aria-label="Remove"]\').click()');
+      await s.click('.modal .button', 'Save');
+      await s.waitFor('the dialog to close', 'return !document.querySelector(".modal")');
+      const text = await waitForConfig(vault, 'the rule to be removed', ({ schemas }) => schemas.length === 1);
+      await s.waitFor('the tab to follow', `${page.editorText} === ${JSON.stringify(text)}`);
+      await runCommand(s, 'close tab');
+      await s.waitFor('the tab to close', `${tab} !== '.json-glass/config.json'`);
+    },
+  ],
+  [
+    'offers to download a linked vocabulary that has no local copy, then validates with it',
+    async (s, vault) => {
+      await vocabularyServer.start();
+      writeFileSync(join(vault, 'linked-data/linked.jsonld'), `{\n  "@context": "${vocabularyServer.url}",\n  "name": "Ada"\n}\n`);
+      await runCommand(s, 'refresh file list');
+      await openFromExplorer(s, 'linked-data/linked.jsonld');
+      assert.equal(vocabularyServer.requests, 0, 'nothing is requested while online checks are off');
+      // Turning checks on checks the active document; off again before other tabs are analysed.
+      await setOnlineChecks(s, true);
+      await setOnlineChecks(s, false);
+      await s.waitFor('the download offer', `return (${vocabularyText.slice(7)}).includes("Not downloaded yet")`);
+      assert.match(await s.execute(page.rightBar), /Skipped: the context is not available offline/);
+      await s.click('.vocab-line .link-button', 'Download');
+      await s.waitFor('the copy to be used', 'return document.querySelector(".sidebar.right").innerText.includes("Valid JSON-LD 1.1")');
+      await s.waitFor('the up-to-date line', `return (${vocabularyText.slice(7)}).includes("Up to date")`);
+      assert.doesNotMatch(await s.execute(vocabularyText), /Download/, 'no download is offered for a current copy');
+      const index = JSON.parse(readFileSync(join(vault, '.json-glass/cache/index.json'), 'utf8'));
+      const entry = index.entries[vocabularyServer.url];
+      assert.equal(readFileSync(join(vault, entry.path), 'utf8'), vocabularyServer.body);
+      await s.screenshotToDisk(join(REPORTS, '05-linked-vocabulary.png'));
+    },
+  ],
+  [
+    'offers an update when the online version changes, and nothing when it has not',
+    async (s, vault) => {
+      const { requests, notModified } = vocabularyServer;
+      await runCommand(s, 'check linked vocabularies');
+      await s.waitFor('the recheck', `return (${vocabularyText.slice(7)}).includes("Up to date")`);
+      assert.equal(vocabularyServer.requests, requests + 1);
+      assert.equal(vocabularyServer.notModified, notModified + 1, 'the check sent the ETag of the local copy');
+      vocabularyServer.body = '{ "@context": { "name": "http://xmlns.com/foaf/0.1/name", "nick": "http://xmlns.com/foaf/0.1/nick" } }\n';
+      await runCommand(s, 'check linked vocabularies');
+      await s.waitFor('the update offer', `return (${vocabularyText.slice(7)}).includes("Update available")`);
+      await s.click('.vocab-line .link-button', 'Download update');
+      await s.waitFor('the updated copy', `return (${vocabularyText.slice(7)}).includes("Up to date")`);
+      const index = JSON.parse(readFileSync(join(vault, '.json-glass/cache/index.json'), 'utf8'));
+      assert.equal(readFileSync(join(vault, index.entries[vocabularyServer.url].path), 'utf8'), vocabularyServer.body);
+    },
+  ],
+  [
+    'reports a connection error and keeps validating with the local copy',
+    async (s) => {
+      await vocabularyServer.stop();
+      await runCommand(s, 'check linked vocabularies');
+      await s.waitFor('the connection error', `return (${vocabularyText.slice(7)}).includes("Connection error")`);
+      const text = await s.execute(vocabularyText);
+      assert.match(text, /Could not connect to 127\.0\.0\.1:\d+/);
+      assert.match(text, /Validating with the local copy from \d{4}-\d{2}-\d{2}/);
+      assert.match(await s.execute(page.rightBar), /Valid JSON-LD 1\.1/);
+    },
+  ],
+  [
     'refuses file access outside the vault and unknown vault paths',
     async (s) => {
       const attempt = `
@@ -360,6 +594,7 @@ const TESTS = [
       assert.match(await call('read_file', { path: '../outside.json' }), /outside the vault/);
       assert.match(await call('write_file', { path: '/tmp/evil.json', text: '{}' }), /outside the vault/);
       assert.match(await call('open_recent', { path: '/' }), /not a recent vault/);
+      assert.match(await call('check_remote', { url: 'http://169.254.169.254/latest/meta-data' }), /not linked by an open document/);
     },
   ],
 ];
@@ -409,12 +644,15 @@ async function main() {
     const session = await Session.open(BINARY, [vault]);
     try {
       await session.waitFor('the application to start', 'return document.body.dataset.ready === "true"');
+      // Off first, so no test reaches a real server; the vocabulary tests use a local one.
+      await setOnlineChecks(session, false);
       results = await runTests(session, vault);
     } finally {
       await session.close().catch((error) => console.error('Closing the session failed:', error.message));
     }
   } finally {
     driver.kill();
+    await vocabularyServer.stop();
     rmSync(vault, { recursive: true, force: true });
   }
   const failed = results.filter((result) => !result.ok).length;

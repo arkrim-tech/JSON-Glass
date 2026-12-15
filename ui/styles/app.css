@@ -685,35 +685,61 @@ kbd {
   flex: none;
 }
 
-.validation-card:empty {
+.validation-card:empty,
+.vocab-card:empty {
   display: none;
 }
 
-.status-line {
+.vocab-card {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vocab-title {
+  padding: 2px 8px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.status-line,
+.vocab-line {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   padding: 5px 8px;
 }
 
-.status-line > .icon {
+.status-line > .icon,
+.vocab-line > .icon {
   margin-top: 2px;
 }
 
-.status-line.ok > .icon {
+.status-line.ok > .icon,
+.vocab-line.ok > .icon {
   color: var(--ok);
 }
 
-.status-line.error > .icon {
+.status-line.error > .icon,
+.vocab-line.error > .icon {
   color: var(--error);
 }
 
-.status-line.warning > .icon {
+.status-line.warning > .icon,
+.vocab-line.warning > .icon {
   color: var(--warning);
 }
 
 .status-line.off > .icon,
-.status-line.pending > .icon {
+.vocab-line.off > .icon,
+.status-line.pending > .icon,
+.vocab-line.pending > .icon {
   color: var(--text-faint);
 }
 
@@ -927,4 +953,17 @@ kbd {
   direction: rtl;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.status-url {
+  display: block;
+  margin-top: 2px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.status-actions {
+  flex-wrap: wrap;
 }

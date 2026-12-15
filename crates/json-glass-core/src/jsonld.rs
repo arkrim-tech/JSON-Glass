@@ -16,6 +16,7 @@ use json_ld::{
     JsonLdOptions, JsonLdProcessor,
 };
 
+use crate::cache;
 use crate::cst::{self, Kind, LineIndex, Node, Span, escape_pointer_token};
 use crate::problem::{Problem, Severity, Source};
 use crate::uri::Fetch;
@@ -29,9 +30,10 @@ const BUNDLED_CONTEXTS: &[(&str, &str)] = &[
     ("www.w3.org/ns/credentials/v2", include_str!("../contexts/credentials-v2.jsonld")),
 ];
 
-/// Returns the bundled context for `url`, ignoring `http`/`https` and a trailing slash.
+/// Returns the bundled context for `url`, ignoring `http`/`https`, any fragment and a
+/// trailing slash.
 pub fn bundled_context(url: &str) -> Option<&'static str> {
-    let bare = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let bare = cache::strip_http_scheme(cache::cache_key(url))?;
     let bare = bare.trim_end_matches('/');
     BUNDLED_CONTEXTS.iter().find(|(key, _)| *key == bare).map(|(_, text)| *text)
 }
@@ -47,7 +49,7 @@ pub fn has_context(root: &Node) -> bool {
     }
 }
 
-/// Loads remote contexts from the bundle first, then through the host's [`Fetch`].
+/// Loads remote contexts through the host's [`Fetch::fetch_context`].
 struct ContextLoader(Arc<dyn Fetch>);
 
 /// The reason a context could not be loaded, as text for the owner.
@@ -58,10 +60,7 @@ struct LoadFailure(String);
 impl JsonLdLoader for ContextLoader {
     fn load(&self, url: &Iri) -> Result<JsonLdDocument, JsonLdLoadError> {
         let fail = |reason: String| JsonLdLoadError::new(url.to_owned(), LoadFailure(reason));
-        let text = match bundled_context(url.as_str()) {
-            Some(text) => text.to_owned(),
-            None => self.0.fetch(url.as_str()).map_err(fail)?,
-        };
+        let text = self.0.fetch_context(url.as_str()).map_err(fail)?;
         let (value, _) =
             JsonValue::parse_str(&text).map_err(|e| fail(format!("it is not valid JSON ({e})")))?;
         Ok(JsonLdDocument::new(Some(url.to_owned()), None, value))
@@ -119,6 +118,7 @@ fn unavailable_problem(load: &JsonLdLoadError) -> Problem {
         load.target, load.cause
     );
     Problem::new(Severity::Warning, Source::JsonLd, "json-ld/context-unavailable", message)
+        .about(load.target.as_str())
 }
 
 /// Builds the error for a document that violates JSON-LD 1.1.
@@ -211,12 +211,21 @@ fn undefined_term(term: &str) -> Problem {
 ///
 /// Expansion turns every defined term into an IRI or blank node identifier, both of which
 /// contain `:`. A surviving key without one is a term nothing defines.
+///
+/// A JSON literal (a value object typed `@json`) is opaque data, not JSON-LD, so its
+/// contents are not searched.
 fn collect_undefined_terms(value: &JsonValue, undefined: &mut BTreeSet<String>) {
     let mut stack = vec![value];
     while let Some(value) = stack.pop() {
         match value {
             JsonValue::Array(items) => stack.extend(items.iter()),
             JsonValue::Object(object) => {
+                let json_literal = object.entries().iter().any(|(key, child)| {
+                    key.as_str() == "@type" && matches!(child, JsonValue::String(s) if s.as_str() == "@json")
+                });
+                if json_literal {
+                    continue;
+                }
                 for (key, child) in object.entries() {
                     let key = key.as_str();
                     if !key.starts_with('@') && !key.contains(':') {
@@ -263,6 +272,8 @@ mod tests {
         let text = r#"{"@context":"https://schema.org","@type":"Person","name":"Ada","jobTitle":"Engineer"}"#;
         assert_eq!(check(text), []);
         assert!(bundled_context("http://schema.org/").is_some());
+        assert!(bundled_context("https://schema.org#foo").is_some());
+        assert!(bundled_context("HTTPS://schema.org/#foo").is_some());
         assert!(bundled_context("https://www.w3.org/ns/activitystreams").is_some());
         assert!(bundled_context("https://example.org/ctx").is_none());
     }
@@ -284,6 +295,13 @@ mod tests {
             ]
         );
         assert!(problems.iter().all(|p| p.severity == Severity::Warning));
+    }
+
+    #[test]
+    fn keys_inside_json_literals_are_not_undefined_terms() {
+        let text = r#"{"@context":{"data":{"@id":"http://example.org/data","@type":"@json"}},"data":{"plain":1,"nested":[{"deep":true}]},"typo":2}"#;
+        let pointers: Vec<_> = check(text).iter().map(|p| p.pointer.clone().unwrap()).collect();
+        assert_eq!(pointers, ["/typo"]);
     }
 
     #[test]
@@ -315,6 +333,7 @@ mod tests {
         assert_eq!(problems[0].code, "json-ld/context-unavailable");
         assert_eq!(problems[0].pointer.as_deref(), Some("/@context"));
         assert!(problems[0].message.contains("https://example.org/ctx.jsonld"));
+        assert_eq!(problems[0].resource.as_deref(), Some("https://example.org/ctx.jsonld"));
     }
 
     #[test]

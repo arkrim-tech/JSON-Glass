@@ -3,17 +3,19 @@
  */
 
 import { host, hostAvailable, listen } from './backend.js';
-import { availableCommands, chooseSchemaFor, installShortcuts, openCommandPalette, quickSwitch, registerCommands } from './commands.js';
+import { availableCommands, chooseLocalCopyFor, chooseSchemaFor, installShortcuts, openCommandPalette, quickSwitch, registerCommands } from './commands.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { installRemoteChecks } from './remote.js';
 import { settings, updateSettings } from './settings.js';
 import { bus, state } from './state.js';
-import { associateSchema, createFileIn, pickVault, refreshEntries, showVault } from './vault.js';
+import { associateSchema, createFileIn, pickVault, refreshEntries, reloadConfigOnSave, showVault } from './vault.js';
 import { createDocView } from './views/docview.js';
 import { createExplorer } from './views/explorer.js';
 import { createRightBar } from './views/rightbar.js';
 import { createSearchPanel } from './views/search.js';
 import { openAbout, openSettings } from './views/settingsview.js';
+import { openVaultSettings } from './views/vaultsettings.js';
 import { createStatusBar } from './views/statusbar.js';
 import { createTabBar } from './views/tabs.js';
 import { createEmptyState, createWelcome } from './views/welcome.js';
@@ -156,6 +158,8 @@ function buildApp() {
   const rightBar = createRightBar({
     chooseSchema: () => state.active && chooseSchemaFor(state.active),
     removeSchema: () => state.active && associateSchema(state.active.path, null),
+    chooseLocalCopy: chooseLocalCopyFor,
+    openVaultSettings,
   });
   const center = h('div.center', {}, createTabBar(quickSwitch), createDocView(openDocMenu, emptyState));
   const statusBar = createStatusBar(() => (updateSettings({ rightOpen: true }), bus.emit('show-problems')));
@@ -209,6 +213,8 @@ async function start() {
   bus.on('vault', showScreen);
   showScreen();
   installShortcuts();
+  reloadConfigOnSave();
+  installRemoteChecks();
   window.addEventListener('focus', () => state.vault && refreshEntries());
   await listen('close-requested', handleCloseRequest);
   try {

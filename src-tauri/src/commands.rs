@@ -5,15 +5,18 @@
 //! cannot name an arbitrary folder: a vault is opened only through the native folder dialog,
 //! from the recents list the host keeps, or from the command line.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use json_glass_core::analysis::{self, Analysis, VaultConfig};
+use json_glass_core::analysis::{self, Analysis, RemoteSource, VaultConfig};
+use json_glass_core::cache::{self, CacheEntry, CacheIndex};
 use json_glass_core::format::{self, Style};
 use json_glass_core::problem::Problem;
 use json_glass_core::vault::{Listing, SearchHit};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::remote::{self, RemoteCheck};
 use crate::state::{AppState, OpenVault, VaultInfo, lock};
 
 /// Most search hits returned to the UI.
@@ -129,9 +132,111 @@ pub fn search_vault(query: String, state: State<'_, AppState>) -> Result<Vec<Sea
 }
 
 /// Runs every applicable check on `text`, the current content of the file at `path`.
+///
+/// Remembers the remote vocabularies the document links now, which are the only URLs
+/// [`check_remote`] accepts. [`close_document`] forgets them.
 #[tauri::command]
 pub fn analyze(path: String, text: String, state: State<'_, AppState>) -> Result<Analysis, String> {
-    with_vault(&state, |open| Ok(analysis::analyze(&open.vault, &open.config, &path, &text)))
+    with_vault(&state, |open| Ok(analyze_and_link(open, &path, &text)))
+}
+
+/// Analyses a document and replaces its links in the same step, under the vault's lock.
+fn analyze_and_link(open: &mut OpenVault, path: &str, text: &str) -> Analysis {
+    let analysis = analysis::analyze(&open.vault, &open.config, path, text);
+    let checkable = analysis.remote.iter().filter(|u| u.source != RemoteSource::Vault);
+    open.set_links(path, checkable.map(|u| u.url.clone()).collect());
+    analysis
+}
+
+/// Forgets the links of the document at `path`, after its tab was closed or it was renamed.
+#[tauri::command]
+pub fn close_document(path: String, state: State<'_, AppState>) -> Result<(), String> {
+    with_vault(&state, |open| {
+        open.set_links(&path, HashSet::new());
+        Ok(())
+    })
+}
+
+/// Asks the server of a linked vocabulary whether the local copy is current.
+///
+/// Only URLs an open document links are accepted. The request runs off the main thread and
+/// outside the vault lock, and its result is dropped when another vault was opened meanwhile.
+/// A newer online version is kept in memory until [`save_remote`] stores it; nothing is
+/// written here.
+#[tauri::command]
+pub async fn check_remote(url: String, state: State<'_, AppState>) -> Result<RemoteCheck, String> {
+    let url = cache::cache_key(&url).to_owned();
+    let (generation, cached) = with_vault(&state, |open| {
+        if !open.is_linked(&url) {
+            return Err(format!(
+                "{url} is not linked by an open document, so JSON Glass does not contact it."
+            ));
+        }
+        let (index, _) = CacheIndex::load_from_disk(&open.vault);
+        Ok((open.generation, index.verified_entry_from_disk(&open.vault, &url)))
+    })?;
+    let bundled_sha = json_glass_core::jsonld::bundled_context(&url).map(cache::sha256_hex);
+    let request_url = url.clone();
+    let request_cached = cached.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        remote::fetch_from_network(&request_url, request_cached.as_ref())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let failed = result.as_ref().err().map(|e| e.message.clone());
+    let (check, download) = remote::judge(result, cached.as_ref(), bundled_sha.as_deref());
+    if let Some(message) = failed {
+        crate::log_event("warn", "remote.check_failed", &message);
+    }
+    with_vault(&state, |open| keep_pending(open, generation, url, download))?;
+    Ok(check)
+}
+
+/// Records what a check of `url` fetched, unless the check started in another vault.
+fn keep_pending(
+    open: &mut OpenVault,
+    generation: u64,
+    url: String,
+    download: Option<cache::Download>,
+) -> Result<(), String> {
+    if open.generation != generation {
+        return Err(format!("Another vault was opened while {url} was being checked."));
+    }
+    match download {
+        Some(download) => open.pending.insert(url, download),
+        None => open.pending.remove(&url),
+    };
+    Ok(())
+}
+
+/// Saves the online version of `url` that the last [`check_remote`] fetched into the vault's
+/// cache, replacing any older copy.
+#[tauri::command]
+pub fn save_remote(url: String, state: State<'_, AppState>) -> Result<CacheEntry, String> {
+    let url = cache::cache_key(&url).to_owned();
+    with_vault(&state, |open| {
+        let download = open
+            .pending
+            .get(&url)
+            .ok_or_else(|| format!("There is no newer version of {url} to save. Check it again first."))?;
+        let entry = save_download_to_disk(open, &url, download)?;
+        open.pending.remove(&url);
+        Ok(entry)
+    })
+}
+
+/// Stores `download` as the cached copy of `url` in the open vault, stamped with the current time.
+fn save_download_to_disk(
+    open: &OpenVault,
+    url: &str,
+    download: &cache::Download,
+) -> Result<CacheEntry, String> {
+    let (mut index, _) = CacheIndex::load_from_disk(&open.vault);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    index.store_on_disk(&open.vault, url, download, &cache::format_utc(now))
 }
 
 /// Formats `text`; an invalid document comes back as the syntax problem instead.
@@ -162,6 +267,23 @@ pub fn associate_schema(
         open.config.save_to_disk(&open.vault)?;
         Ok(open.config.clone())
     })
+}
+
+/// Replaces the vault settings with `config` and saves them to disk.
+///
+/// Unusable settings are refused before anything is written; the settings in use only change
+/// once the file was saved.
+#[tauri::command]
+pub fn save_config(config: VaultConfig, state: State<'_, AppState>) -> Result<VaultConfig, String> {
+    with_vault(&state, |open| save_config_to_disk(open, config))
+}
+
+/// Validates `config`, writes it to the vault's settings file and makes it current.
+fn save_config_to_disk(open: &mut OpenVault, config: VaultConfig) -> Result<VaultConfig, String> {
+    config.validate()?;
+    config.save_to_disk(&open.vault)?;
+    open.config = config;
+    Ok(open.config.clone())
 }
 
 /// Reloads the vault settings from disk, after the owner edited the settings file.
@@ -223,6 +345,74 @@ mod tests {
         let state = AppState::default();
         let info = open_startup_path_from_disk(&state, dir.path()).unwrap();
         assert_eq!(info.open_file, None);
+    }
+
+    #[test]
+    fn saving_settings_validates_writes_and_applies_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state.open_vault_from_disk(dir.path()).unwrap();
+        let mut config = VaultConfig::default();
+        config.contexts.insert("https://example.org/ctx".into(), "ctx.jsonld".into());
+        let saved = with_vault(&state, |open| save_config_to_disk(open, config.clone())).unwrap();
+        assert_eq!(saved, config);
+        let on_disk = std::fs::read_to_string(dir.path().join(".json-glass/config.json")).unwrap();
+        assert!(on_disk.contains("\"https://example.org/ctx\": \"ctx.jsonld\""));
+
+        let mut bad = config.clone();
+        bad.contexts.insert("not-a-url".into(), "x.jsonld".into());
+        let error = with_vault(&state, |open| save_config_to_disk(open, bad)).unwrap_err();
+        assert!(error.contains("not an absolute URL"));
+        let current = with_vault(&state, |open| Ok(open.config.clone())).unwrap();
+        assert_eq!(current, config, "a refused save leaves the settings unchanged");
+    }
+
+    const LINKING: &str = r#"{"@context":"https://nowhere.example/c"}"#;
+    const LINKED: &str = "https://nowhere.example/c";
+
+    #[test]
+    fn only_urls_that_open_documents_link_now_may_be_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state.open_vault_from_disk(dir.path()).unwrap();
+        with_vault(&state, |open| {
+            analyze_and_link(open, "a.json", LINKING);
+            analyze_and_link(open, "b.json", LINKING);
+            assert!(open.is_linked(LINKED));
+            analyze_and_link(open, "a.json", "{}");
+            assert!(open.is_linked(LINKED), "the other document still links it");
+            open.set_links("b.json", HashSet::new());
+            assert!(!open.is_linked(LINKED));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_check_that_outlives_its_vault_leaves_nothing_in_the_next_one() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let download = || Some(cache::Download { text: "{}".into(), etag: None, last_modified: None });
+        state.open_vault_from_disk(first.path()).unwrap();
+        let started = with_vault(&state, |open| {
+            analyze_and_link(open, "a.json", LINKING);
+            keep_pending(open, open.generation, LINKED.into(), download())?;
+            assert_eq!(open.pending.len(), 1);
+            Ok(open.generation)
+        })
+        .unwrap();
+
+        state.open_vault_from_disk(second.path()).unwrap();
+        with_vault(&state, |open| {
+            assert!(!open.is_linked(LINKED));
+            assert!(open.pending.is_empty());
+            let error = keep_pending(open, started, LINKED.into(), download()).unwrap_err();
+            assert!(error.contains("Another vault was opened"), "{error}");
+            assert!(open.pending.is_empty());
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

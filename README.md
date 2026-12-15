@@ -63,19 +63,40 @@ fetches when it is missing.
 
 ## Privacy and offline use
 
-JSON Glass makes no network connections. There is no account and no telemetry. Files are read
-and written only inside the vault folder you open.
+JSON Glass works fully offline. There is no account and no telemetry. Files are read and written
+only inside the vault folder you open.
 
-Remote schemas and JSON-LD contexts are never downloaded. Four common contexts are bundled
-(schema.org, ActivityStreams 2.0, and Verifiable Credentials v1 and v2; see
-[NOTICE.md](./NOTICE.md)). For any other remote context or schema, save a copy in the vault and
-map its URL to that copy in the vault configuration below.
+Validation always uses a local copy of each linked vocabulary (a remote JSON-LD context or
+`$schema` URL). JSON Glass looks for it in this order:
+
+1. a vault file mapped to the URL in the vault configuration, or a vault schema whose `$id` is
+   the URL;
+2. a copy downloaded earlier into `.json-glass/cache` in the vault;
+3. one of four contexts bundled with the app (schema.org, ActivityStreams 2.0, and Verifiable
+   Credentials v1 and v2; see [NOTICE.md](./NOTICE.md)).
+
+The Problems panel lists each linked vocabulary under _Linked vocabularies_ with the copy it uses.
+Once per session it asks the URL whether a newer version exists. This is the app's only network
+traffic. When the server gave the cached copy an ETag or date, the request sends it, so an
+unchanged vocabulary is not transferred again. Servers that give neither, and copies bundled with
+the app, need the whole document (at most 5 MiB) to compare; it is held in memory only. A check
+follows redirects and a JSON-LD `Link` alternate to other public hosts, but never from `https` to
+`http` or into your local network. The panel then shows _Up to date_, _Update available_ with
+_Download update_, or _Not downloaded yet_ with _Download_. Nothing is saved until you click.
+When the server cannot be reached the panel shows _Connection error_ and validation goes on with
+the local copy. Vocabularies mapped to a vault file are never checked online.
+
+Turn the checks off under _Settings → Linked vocabularies → Check online for updates_. The command
+_Check linked vocabularies online now_ checks again on request.
 
 ## Vault configuration
 
 Schema associations and URL mappings live in `.json-glass/config.json` inside the vault, so they
-travel with the folder. The app writes this file when you associate a schema; you can also edit
-it by hand.
+travel with the folder. Manage them in **Vault settings** (command palette: _Vault settings_, or
+the _Vault settings…_ button in Settings): add, edit, reorder and remove schema associations,
+and map remote URLs to local copies. The dialog checks each row before it saves. _Edit
+config.json_ opens the file itself, creating it first if the vault has none; saving it from the
+editor applies the change at once. To use a comma inside a file pattern, write `\,`.
 
 ```json
 {
@@ -88,7 +109,18 @@ it by hand.
 
 - `schemas`: the first rule whose `fileMatch` glob matches a file's vault-relative path wins.
   `*` matches within one folder and `**` matches across folders.
-- `contexts`: maps a remote context or schema URL to a file in the vault.
+- `contexts`: maps a remote context or schema URL to a file in the vault. A document whose
+  `@context` (or `$schema`) names a mapped URL is checked against the local copy; nothing is
+  compared with what the URL serves.
+
+When a document names a remote context that has no local copy, JSON-LD validation is skipped
+with a warning. The Problems panel offers _Download_ (see above), and shows the URL with _Map to a
+vault file…_, which saves the mapping in one step. A declared `$schema` URL that is not in the
+vault gets the same buttons.
+
+Downloaded copies live in `.json-glass/cache`, with an `index.json` that records each URL's file,
+SHA-256, ETag and download time. A copy whose file no longer matches its SHA-256 is ignored.
+Delete the folder to clear the cache.
 
 [`examples/sample-vault`](./examples/sample-vault) is a small vault to try: it contains valid and
 invalid files for both JSON Schema and JSON-LD.
@@ -247,13 +279,13 @@ Reports are written to `reports/`: `cargo-test.txt`, `unit.xml` (JUnit) and
 
 ## Project layout
 
-| Path                                                 | Contents                                                                |
-| ---------------------------------------------------- | ----------------------------------------------------------------------- |
-| [`crates/json-glass-core`](./crates/json-glass-core) | Parser, formatter, validators and vault file access. No UI, no network. |
-| [`src-tauri`](./src-tauri)                           | The Tauri 2 desktop host and its commands.                              |
-| [`ui`](./ui)                                         | The user interface: plain ES modules, HTML and CSS.                     |
-| [`tests`](./tests)                                   | JavaScript unit tests and the end-to-end suite.                         |
-| [`scripts`](./scripts)                               | Setup script and the local quality gate.                                |
+| Path                                                 | Contents                                                                                            |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| [`crates/json-glass-core`](./crates/json-glass-core) | Parser, formatter, validators, vault file access and the vocabulary cache index. No UI, no network. |
+| [`src-tauri`](./src-tauri)                           | The Tauri 2 desktop host and its commands.                                                          |
+| [`ui`](./ui)                                         | The user interface: plain ES modules, HTML and CSS.                                                 |
+| [`tests`](./tests)                                   | JavaScript unit tests and the end-to-end suite.                                                     |
+| [`scripts`](./scripts)                               | Setup script and the local quality gate.                                                            |
 
 See [AGENTS.md](./AGENTS.md) for the contribution workflow and [CHANGELOG.md](./CHANGELOG.md)
 for release notes.

@@ -15,6 +15,17 @@ pub const VAULT_PREFIX: &str = "vault:///";
 pub trait Fetch: Send + Sync {
     /// Returns the text of the document at `uri`, or a sentence explaining why it is unavailable.
     fn fetch(&self, uri: &str) -> Result<String, String>;
+
+    /// Returns the text of the JSON-LD context at `uri`.
+    ///
+    /// The default serves the contexts bundled with the application first, then [`Fetch::fetch`].
+    /// The vault overrides this so that a mapped or cached copy wins over the bundled one.
+    fn fetch_context(&self, uri: &str) -> Result<String, String> {
+        match crate::jsonld::bundled_context(uri) {
+            Some(text) => Ok(text.to_owned()),
+            None => self.fetch(uri),
+        }
+    }
 }
 
 /// A [`Fetch`] that has no documents; for validating self-contained input.

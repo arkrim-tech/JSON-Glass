@@ -3,10 +3,13 @@
  */
 
 import { nodeAtOffset } from './json/tree.js';
+import { checkLinked } from './remote.js';
 import { settings, updateSettings } from './settings.js';
 import { bus, state } from './state.js';
-import { associateSchema, createFileIn, createFolderIn, pickVault, refreshConfig, refreshEntries } from './vault.js';
+import { associateSchema, createFileIn, createFolderIn, mapContext, pickVault, refreshConfig, refreshEntries } from './vault.js';
+import { mappedPath } from './vaultconfig.js';
 import { copyText } from './views/explorer.js';
+import { openVaultSettings } from './views/vaultsettings.js';
 import { confirmDialog } from './widgets/modal.js';
 import { openPalette } from './widgets/palette.js';
 import { notify } from './widgets/toast.js';
@@ -98,6 +101,24 @@ export async function chooseTargetForSchema(schemaPath) {
 }
 
 /**
+ * Asks which vault file holds the local copy of a remote context or schema, then saves the
+ * mapping in the vault settings.
+ *
+ * @param {string} url The remote URL a document refers to.
+ * @returns {Promise<void>} Resolves when the mapping is saved or the picker dismissed.
+ */
+export async function chooseLocalCopyFor(url) {
+  const current = mappedPath(state.config, url);
+  const items = fileItems().map((item) => ({ ...item, detail: item.value === current ? 'current' : '' }));
+  const picked = await openPalette({
+    placeholder: `Local copy of ${url}…`,
+    items,
+    emptyText: 'No JSON files in the vault. Save a copy of the document in the vault first.',
+  });
+  if (picked) await mapContext(url, picked.value);
+}
+
+/**
  * Copies the JSON Pointer of the value under the caret.
  *
  * @param {import('./state.js').Doc} doc The document.
@@ -164,6 +185,13 @@ export function availableCommands() {
     { id: 'validate.now', title: 'Validate now', needsDoc: true, run: reanalyseAll },
     { id: 'schema.choose', title: 'Choose a schema for this file…', needsDoc: true, run: withDoc(chooseSchemaFor) },
     { id: 'schema.remove', title: 'Remove schema association from this file', needsDoc: true, run: withDoc((doc) => associateSchema(doc.path, null)) },
+    {
+      id: 'vocab.check',
+      title: 'Check linked vocabularies online now',
+      needsDoc: true,
+      run: withDoc((doc) => checkLinked(doc, { force: true })),
+    },
+    { id: 'vault.settings', title: 'Vault settings: schemas and JSON-LD contexts…', needsVault: true, run: () => openVaultSettings() },
     { id: 'edit.copyPointer', title: 'Copy JSON Pointer at cursor', needsDoc: true, run: withDoc(copyPointerAtCursor) },
     { id: 'theme.toggle', title: 'Switch between dark and light theme', run: () => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' }) },
     ...extra,

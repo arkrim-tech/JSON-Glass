@@ -5,7 +5,9 @@
 import { host } from '../backend.js';
 import { h } from '../dom.js';
 import { settings, updateSettings } from '../settings.js';
+import { state } from '../state.js';
 import { openModal } from '../widgets/modal.js';
+import { openVaultSettings } from './vaultsettings.js';
 
 /**
  * Builds one labelled row of the settings dialog.
@@ -55,6 +57,9 @@ function toggleFor(key) {
 
 /**
  * Opens the settings dialog. Changes apply immediately.
+ *
+ * With a vault open, a button leads on to the vault settings (schemas and contexts), which
+ * are stored in the vault rather than with the app.
  *
  * @returns {Promise<void>} Resolves when the dialog closes.
  */
@@ -107,8 +112,21 @@ export async function openSettings() {
         ['tree', 'Tree'],
       ]),
     ),
+    h('h3', {}, 'Linked vocabularies'),
+    settingRow(
+      'Check online for updates',
+      'Once per session, ask the servers of the JSON-LD contexts and schemas your documents link whether the local copy is current. Turn off to work fully offline. Downloads always wait for you.',
+      toggleFor('checkVocabularies'),
+    ),
   );
-  await openModal({ title: 'Settings', body, className: 'modal-wide', buttons: [{ label: 'Done', value: true, primary: true }] });
+  const vaultButton = state.vault ? [{ label: 'Vault settings…', value: 'vault' }] : [];
+  const result = await openModal({
+    title: 'Settings',
+    body,
+    className: 'modal-wide',
+    buttons: [...vaultButton, { label: 'Done', value: true, primary: true }],
+  });
+  if (result === 'vault') await openVaultSettings();
 }
 
 /**
@@ -129,7 +147,11 @@ export async function openAbout() {
     h('img', { src: 'assets/logo.svg', alt: '', width: 64, height: 64 }),
     h('p', {}, h('strong', {}, `JSON Glass ${version}`)),
     h('p', {}, 'A stand-alone JSON editor, pretty printer, and JSON Schema and JSON-LD validator.'),
-    h('p', {}, 'Works fully offline: no account, no telemetry, no network requests. Remote schemas and contexts are never downloaded.'),
+    h(
+      'p',
+      {},
+      'Works fully offline: no account, no telemetry. The only network requests check linked vocabularies for updates (turn off above); downloads happen only when you click.',
+    ),
     h('p.about-small', {}, 'JSON Schema drafts 4, 6, 7, 2019-09 and 2020-12 · JSON-LD 1.1 · MIT licence'),
   );
   await openModal({ title: 'About JSON Glass', body, buttons: [{ label: 'Close', value: true, primary: true }] });

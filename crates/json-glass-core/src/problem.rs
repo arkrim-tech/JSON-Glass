@@ -57,6 +57,9 @@ pub struct Problem {
     pub start: Option<Position>,
     /// Where the offending text ends (exclusive), when it could be located.
     pub end: Option<Position>,
+    /// The URL of an outside document the check needed and could not load, such as a remote
+    /// JSON-LD context. The UI offers to map it to a vault file.
+    pub resource: Option<String>,
 }
 
 impl Problem {
@@ -71,12 +74,19 @@ impl Problem {
             schema_pointer: None,
             start: None,
             end: None,
+            resource: None,
         }
     }
 
     /// Sets the JSON Pointer of the offending value.
     pub fn at(mut self, pointer: impl Into<String>) -> Self {
         self.pointer = Some(pointer.into());
+        self
+    }
+
+    /// Names the outside document the check could not load.
+    pub fn about(mut self, resource: impl Into<String>) -> Self {
+        self.resource = Some(resource.into());
         self
     }
 

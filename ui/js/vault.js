@@ -10,9 +10,10 @@
 import { host } from './backend.js';
 import { baseName, dirName } from './dom.js';
 import { bus, state } from './state.js';
+import { withContextMapping } from './vaultconfig.js';
 import { confirmDialog, promptDialog } from './widgets/modal.js';
 import { notify, notifyError } from './widgets/toast.js';
-import { findDoc, openFile, reanalyseAll, removeAllDocs, removeDoc, renameOpenPaths, saveAll } from './workspace.js';
+import { findDoc, openFile, reanalyseAll, reloadDocFromDisk, removeAllDocs, removeDoc, renameOpenPaths, saveAll } from './workspace.js';
 
 /**
  * Makes a vault the current one in the UI and loads its listing and settings from the host.
@@ -216,6 +217,119 @@ export async function deleteEntry(path, isDir) {
   }
 }
 
+/** Vault path of the settings file the host reads (`VaultConfig::path` in the core). */
+export const CONFIG_PATH = '.json-glass/config.json';
+
+/**
+ * Asks before settings are written over unsaved edits of the settings file in an open tab.
+ *
+ * @returns {Promise<boolean>} `true` when the settings file may be written.
+ */
+async function confirmConfigOverwrite() {
+  if (!findDoc(CONFIG_PATH)?.dirty) return true;
+  return confirmDialog('config.json has unsaved changes', 'Saving these settings discards the changes made to config.json in its tab.', {
+    confirmLabel: 'Discard and save',
+    danger: true,
+  });
+}
+
+/**
+ * Shows the settings just written in the settings file's tab, if it is open, so that saving
+ * that tab later does not bring the old settings back.
+ *
+ * @returns {Promise<void>} Resolves when the tab is up to date.
+ */
+async function refreshConfigTab() {
+  const doc = findDoc(CONFIG_PATH);
+  if (doc) await reloadDocFromDisk(doc);
+}
+
+/**
+ * Opens the settings file in the editor, creating it with the current settings when the vault
+ * has none yet.
+ *
+ * @returns {Promise<void>} Resolves when the file is open or the reason it is not was shown.
+ */
+export async function openConfigFile() {
+  if (!findDoc(CONFIG_PATH) && !(await configFileExists())) {
+    try {
+      await host.createFile(CONFIG_PATH, `${JSON.stringify(state.config, null, 2)}\n`);
+    } catch (error) {
+      notifyError('Creating config.json', error);
+      return;
+    }
+  }
+  await openFile(CONFIG_PATH);
+}
+
+/**
+ * Tells whether the settings file can be read. The host refuses to create a file that exists,
+ * so a wrong answer never overwrites one.
+ *
+ * @returns {Promise<boolean>} `true` when it can.
+ */
+function configFileExists() {
+  return host.readFile(CONFIG_PATH).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * Replaces the vault settings on disk and re-validates every open document.
+ *
+ * @param {import('./vaultconfig.js').VaultConfig} config The complete new settings.
+ * @param {string} done Confirmation shown when the settings were saved.
+ * @returns {Promise<boolean>} `true` when the host saved them; on refusal the reason is shown.
+ *   `false` also when the person kept their unsaved edits of the settings file.
+ */
+export async function saveConfig(config, done) {
+  if (!(await confirmConfigOverwrite())) return false;
+  try {
+    state.config = await host.saveConfig(config);
+  } catch (error) {
+    notifyError('Saving the vault settings', error);
+    return false;
+  }
+  await refreshConfigTab();
+  bus.emit('config');
+  reanalyseAll();
+  notify(done, 'success');
+  return true;
+}
+
+/**
+ * Maps a remote context or schema URL to a vault file, keeping every other setting.
+ *
+ * @param {string} url The remote URL a document refers to.
+ * @param {string} path Vault path of the local copy.
+ * @returns {Promise<boolean>} `true` when the mapping was saved.
+ */
+export function mapContext(url, path) {
+  return saveConfig(withContextMapping(state.config, url, path), `${url} now loads from ${path}.`);
+}
+
+/**
+ * Re-reads the vault settings after the settings file itself was saved from the editor,
+ * so hand edits apply without reopening the vault.
+ *
+ * @returns {void}
+ */
+export function reloadConfigOnSave() {
+  bus.on('saved', async (doc) => {
+    if (doc.path !== CONFIG_PATH) return;
+    try {
+      const warning = await host.reloadConfig();
+      if (warning) notify(warning, 'error');
+    } catch (error) {
+      notifyError('Reloading the vault settings', error);
+      return;
+    }
+    await refreshConfig();
+    reanalyseAll();
+  });
+}
+
 /**
  * Saves a schema association for a file in the vault settings on disk.
  *
@@ -224,8 +338,10 @@ export async function deleteEntry(path, isDir) {
  * @returns {Promise<void>} Resolves when the settings are saved and documents re-validated.
  */
 export async function associateSchema(path, schema) {
+  if (!(await confirmConfigOverwrite())) return;
   try {
     state.config = await host.associateSchema(path, schema);
+    await refreshConfigTab();
     bus.emit('config');
     reanalyseAll();
     notify(schema ? `${baseName(path)} now validates against ${schema}.` : `Schema association removed from ${baseName(path)}.`, 'success');

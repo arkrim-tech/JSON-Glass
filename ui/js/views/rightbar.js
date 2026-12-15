@@ -5,7 +5,11 @@
 import { baseName, debounce, h } from '../dom.js';
 import { icon } from '../icons.js';
 import { nodeAtPointer } from '../json/tree.js';
+import { checkUrl, downloadRemote, remoteCheck } from '../remote.js';
+import { ACTION_LABELS, describeRemote } from '../remotestatus.js';
+import { settings } from '../settings.js';
 import { bus, state } from '../state.js';
+import { isAbsoluteUrl, mappedPath, withoutFragment } from '../vaultconfig.js';
 import { openFile, revealRange, treeOf } from '../workspace.js';
 import { renderTree } from './treeview.js';
 
@@ -18,15 +22,18 @@ const outlineExpanded = new WeakMap();
  * @param {object} actions Callbacks for the validation card's buttons.
  * @param {() => void} actions.chooseSchema Opens the schema picker for the active document.
  * @param {() => void} actions.removeSchema Removes the active document's schema association.
+ * @param {(url: string) => void} actions.chooseLocalCopy Maps a remote URL to a vault file.
+ * @param {(options?: {addContextUrl?: string}) => void} actions.openVaultSettings Opens the vault settings.
  * @returns {HTMLElement} The sidebar element.
  */
 export function createRightBar(actions) {
   const status = h('div.validation-card');
+  const vocabularies = h('div.vocab-card', { role: 'list', 'aria-label': 'Linked vocabularies' });
   const problems = h('div.problem-list', { role: 'list', 'aria-label': 'Problems' });
   const outline = h('div.outline', { role: 'tree', 'aria-label': 'Outline' });
   const problemsTab = h('button.side-tab.active', { type: 'button', role: 'tab' }, 'Problems');
   const outlineTab = h('button.side-tab', { type: 'button', role: 'tab' }, 'Outline');
-  const problemsPane = h('div.side-pane', {}, status, problems);
+  const problemsPane = h('div.side-pane', {}, status, vocabularies, problems);
   const outlinePane = h('div.side-pane.hidden', {}, outline);
   const select = (showOutline) => {
     problemsTab.classList.toggle('active', !showOutline);
@@ -39,6 +46,7 @@ export function createRightBar(actions) {
   outlineTab.addEventListener('click', () => select(true));
   const renderAll = () => {
     renderStatus(status, actions);
+    renderVocabularies(vocabularies);
     renderProblems(problems, problemsTab);
     if (!outlinePane.classList.contains('hidden')) renderOutline(outline);
   };
@@ -47,6 +55,8 @@ export function createRightBar(actions) {
   bus.on('analysis', (doc) => doc === state.active && renderAll());
   bus.on('text', (doc) => doc === state.active && renderOutlineSoon());
   bus.on('show-problems', () => select(false));
+  bus.on('remote', () => renderVocabularies(vocabularies));
+  bus.on('settings', (changes) => 'checkVocabularies' in changes && renderVocabularies(vocabularies));
   renderAll();
   return h(
     'aside.sidebar.right',
@@ -58,6 +68,14 @@ export function createRightBar(actions) {
 }
 
 /**
+ * @typedef {object} RightBarActions Callbacks for the validation card's buttons.
+ * @property {() => void} chooseSchema Opens the schema picker for the active document.
+ * @property {() => void} removeSchema Removes the active document's schema association.
+ * @property {(url: string) => void} chooseLocalCopy Maps a remote URL to a vault file.
+ * @property {(options?: {addContextUrl?: string}) => void} openVaultSettings Opens the vault settings.
+ */
+
+/**
  * Builds one line of the validation card.
  *
  * @param {'ok'|'error'|'warning'|'off'|'pending'} tone The line's state.
@@ -67,9 +85,53 @@ export function createRightBar(actions) {
  * @returns {HTMLElement} The line.
  */
 function statusLine(tone, label, detail, ...extra) {
+  return line('status-line', tone, label, detail, extra);
+}
+
+/**
+ * Builds a line with an icon for its tone, a label, a detail and optional buttons.
+ *
+ * @param {string} kind The line's class: `status-line` or `vocab-line`.
+ * @param {'ok'|'error'|'warning'|'off'|'pending'} tone The line's state.
+ * @param {string} label What the line is about.
+ * @param {string|Node} detail The result in words.
+ * @param {Node[]} extra Buttons for the line.
+ * @returns {HTMLElement} The line.
+ */
+function line(kind, tone, label, detail, extra) {
   const iconName = { ok: 'check', error: 'error', warning: 'warning', off: 'info', pending: 'refresh' }[tone];
   const actions = extra.length ? h('div.status-actions', {}, ...extra) : null;
-  return h(`div.status-line.${tone}`, {}, icon(iconName, 15), h('div.status-text', {}, h('strong', {}, label), h('span', {}, detail), actions));
+  return h(`div.${kind}.${tone}`, {}, icon(iconName, 15), h('div.status-text', {}, h('strong', {}, label), h('span', {}, detail), actions));
+}
+
+/**
+ * Draws the "Linked vocabularies" list: one line per remote context or schema the active
+ * document links, with its freshness and the action to take.
+ *
+ * @param {HTMLElement} card The list element.
+ * @returns {void}
+ */
+function renderVocabularies(card) {
+  const uses = state.active?.analysis?.remote ?? [];
+  if (uses.length === 0) return card.replaceChildren();
+  card.replaceChildren(h('div.vocab-title', {}, 'Linked vocabularies'), ...uses.map(vocabularyLine));
+}
+
+/**
+ * Builds the line for one linked vocabulary.
+ *
+ * @param {import('../remotestatus.js').RemoteUse} use The linked vocabulary.
+ * @returns {HTMLElement} The line.
+ */
+function vocabularyLine(use) {
+  const row = describeRemote(use, remoteCheck(use.url), settings.checkVocabularies);
+  const run = row.action === 'check' ? () => checkUrl(use.url) : () => downloadRemote(use.url);
+  const button = row.action ? [h('button.link-button', { type: 'button', onclick: run }, ACTION_LABELS[row.action])] : [];
+  const detail = h('span', {}, h('code.status-url', { title: use.url }, use.url), row.detail);
+  const element = line('vocab-line', row.tone, row.text, detail, button);
+  element.setAttribute('role', 'listitem');
+  element.dataset.url = use.url;
+  return element;
 }
 
 /**
@@ -101,7 +163,7 @@ function describeCounts({ errors, warnings }, okText) {
  * Draws the validation card: one line each for syntax, JSON Schema and JSON-LD.
  *
  * @param {HTMLElement} card The card element.
- * @param {{chooseSchema: () => void, removeSchema: () => void}} actions Button callbacks.
+ * @param {RightBarActions} actions Button callbacks.
  * @returns {void}
  */
 function renderStatus(card, actions) {
@@ -110,21 +172,22 @@ function renderStatus(card, actions) {
   const analysis = doc.analysis;
   if (!analysis) return card.replaceChildren(statusLine('pending', 'Checking…', ''));
   const syntax = analysis.validJson ? describeCounts(countBySource(analysis, 'syntax'), 'Well-formed') : { tone: 'error', text: 'Not well-formed' };
-  card.replaceChildren(statusLine(syntax.tone, 'JSON', syntax.text), schemaLine(analysis, actions), jsonLdLine(analysis));
+  card.replaceChildren(statusLine(syntax.tone, 'JSON', syntax.text), schemaLine(analysis, actions), jsonLdLine(analysis, actions));
 }
 
 /**
  * Builds the JSON Schema line of the validation card.
  *
  * @param {object} analysis The host's analysis.
- * @param {{chooseSchema: () => void, removeSchema: () => void}} actions Button callbacks.
+ * @param {RightBarActions} actions Button callbacks.
  * @returns {HTMLElement} The line.
  */
 function schemaLine(analysis, actions) {
   const choose = h('button.link-button', { type: 'button', onclick: actions.chooseSchema }, analysis.schema ? 'Change' : 'Choose schema…');
   if (!analysis.schema) {
-    const unavailable = analysis.problems.some((p) => p.code === 'schema/not-available');
-    return statusLine('off', 'JSON Schema', unavailable ? 'Declared schema is not in the vault' : 'No schema', choose);
+    const unavailable = analysis.problems.find((p) => p.code === 'schema/not-available');
+    if (unavailable) return unavailableLine('off', 'JSON Schema', 'Declared schema is not in the vault', unavailable.resource, actions, choose);
+    return statusLine('off', 'JSON Schema', 'No schema', choose);
   }
   const { origin, label, path } = analysis.schema;
   const counts = describeCounts(countBySource(analysis, 'schema'), 'Valid');
@@ -146,14 +209,42 @@ function schemaLine(analysis, actions) {
  * Builds the JSON-LD line of the validation card.
  *
  * @param {object} analysis The host's analysis.
+ * @param {RightBarActions} actions Button callbacks.
  * @returns {HTMLElement} The line.
  */
-function jsonLdLine(analysis) {
+function jsonLdLine(analysis, actions) {
   if (!analysis.jsonLd) return statusLine('off', 'JSON-LD', analysis.validJson ? 'Not a JSON-LD document (no @context)' : 'Not checked');
-  const unavailable = analysis.problems.some((p) => p.code === 'json-ld/context-unavailable');
-  if (unavailable) return statusLine('warning', 'JSON-LD', 'Skipped: a context is not available offline');
+  const unavailable = analysis.problems.find((p) => p.code === 'json-ld/context-unavailable');
+  if (unavailable) {
+    const mapped = mappedPath(state.config, unavailable.resource ?? '');
+    const summary = mapped ? `Skipped: the local copy ${mapped} could not be loaded` : 'Skipped: the context is not available offline';
+    return unavailableLine('warning', 'JSON-LD', summary, unavailable.resource, actions);
+  }
   const counts = describeCounts(countBySource(analysis, 'json-ld'), 'Valid JSON-LD 1.1');
   return statusLine(counts.tone, 'JSON-LD', counts.text);
+}
+
+/**
+ * Builds a line for a check that could not use a remote document, naming its URL and
+ * offering to map the URL to a local copy in the vault.
+ *
+ * @param {'warning'|'off'} tone The line's state.
+ * @param {string} label What was checked.
+ * @param {string} summary What happened, in words.
+ * @param {string|null|undefined} url The document that could not be loaded.
+ * @param {RightBarActions} actions Button callbacks.
+ * @param {...HTMLElement} extra Further buttons, after the mapping buttons.
+ * @returns {HTMLElement} The line.
+ */
+function unavailableLine(tone, label, summary, url, actions, ...extra) {
+  // Only remote URLs can be mapped; a relative reference names a vault file directly.
+  const mappable = Boolean(url) && isAbsoluteUrl(url) && !url.startsWith('vault:');
+  const detail = h('span', {}, summary, url ? h('code.status-url', { title: url }, url) : null);
+  const link = (text, run) => h('button.link-button', { type: 'button', onclick: run }, text);
+  const mapped = mappable && mappedPath(state.config, url);
+  const buttons = mappable ? [link(mapped ? 'Change local copy…' : 'Map to a vault file…', () => actions.chooseLocalCopy(url))] : [];
+  const settingsButton = link('Vault settings…', () => actions.openVaultSettings(mappable && !mapped ? { addContextUrl: withoutFragment(url) } : {}));
+  return statusLine(tone, label, detail, ...buttons, ...extra, settingsButton);
 }
 
 /**

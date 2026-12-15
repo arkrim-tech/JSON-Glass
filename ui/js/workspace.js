@@ -8,6 +8,7 @@
  * - `analysis` a document's analysis arrived (detail: the doc)
  * - `cursor`   the caret moved (detail: `{doc, cursor}`)
  * - `mode`     a document's view mode changed (detail: the doc)
+ * - `saved`    a document was written to disk (detail: the doc)
  */
 
 import { host } from './backend.js';
@@ -139,9 +140,11 @@ export function activate(doc) {
  * @returns {Promise<void>} Resolves when the analysis was applied or dropped.
  */
 export async function requestAnalysis(doc) {
-  const version = doc.version;
+  const { version, path } = doc;
   try {
-    const analysis = await host.analyze(doc.path, doc.editor.value);
+    const analysis = await host.analyze(path, doc.editor.value);
+    // Closed or renamed meanwhile: the host has just recorded links nobody will clear later.
+    forgetLinks(path);
     if (doc.version !== version || !state.docs.includes(doc)) return;
     doc.analysis = analysis;
     doc.editor.setProblems(analysis.problems);
@@ -149,6 +152,18 @@ export async function requestAnalysis(doc) {
   } catch (error) {
     notifyError('Validating the document', error);
   }
+}
+
+/**
+ * Tells the host that no open document has this path any more, so the URLs that document
+ * linked are no longer checked. Does nothing while the path is open.
+ *
+ * @param {string} path The vault-relative path the document had.
+ * @returns {void}
+ */
+function forgetLinks(path) {
+  if (findDoc(path) || !state.vault) return;
+  host.closeDocument(path).catch((error) => console.error('close_document failed', error));
 }
 
 /**
@@ -201,6 +216,7 @@ export async function saveDoc(doc) {
   }
   doc.savedText = text;
   setDirty(doc, doc.editor.value !== text);
+  bus.emit('saved', doc);
   // Other open documents may validate against this file (a schema or a context).
   for (const other of state.docs) if (other !== doc) requestAnalysis(other);
   return true;
@@ -290,6 +306,7 @@ export function removeDoc(doc) {
   const index = state.docs.indexOf(doc);
   if (index < 0) return;
   state.docs.splice(index, 1);
+  forgetLinks(doc.path);
   bus.emit('docs');
   if (state.active === doc) activate(state.docs[Math.min(index, state.docs.length - 1)] ?? null);
   reportDirtyToHost();
@@ -316,8 +333,10 @@ export function removeAllDocs() {
  */
 export function renameOpenPaths(from, to) {
   for (const doc of state.docs) {
-    if (doc.path === from) doc.path = to;
-    else if (doc.path.startsWith(`${from}/`)) doc.path = to + doc.path.slice(from.length);
+    const old = doc.path;
+    if (old === from) doc.path = to;
+    else if (old.startsWith(`${from}/`)) doc.path = to + old.slice(from.length);
+    if (doc.path !== old) forgetLinks(old);
   }
   bus.emit('docs');
   bus.emit('active');

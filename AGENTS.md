@@ -19,8 +19,13 @@ These rules apply to people and to AI agents.
 
 ## Design rules
 
-- **Offline and private.** The app makes no network connections and has no telemetry. Do not add
-  a dependency or a feature that does.
+- **Offline and private.** The app has no telemetry and works fully offline. Its only network
+  traffic is the linked-vocabulary check in [`src-tauri/src/remote.rs`](./src-tauri/src/remote.rs):
+  a size-limited GET of a context or schema URL that an open document names, conditional when the
+  server gave the local copy an ETag or date. It may follow redirects and a JSON-LD `Link`
+  alternate to other public hosts. The user can turn automatic checks off. A changed document is
+  held in memory; it is saved in the vault only when the user asks. The core never touches the
+  network. Do not add any other network access, and no dependency that phones home.
 - **Vault confinement.** Every file operation goes through `Vault` in
   [`crates/json-glass-core`](./crates/json-glass-core), which refuses paths outside the opened
   folder. The UI never touches the file system directly.
