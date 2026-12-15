@@ -2,7 +2,8 @@
 //!
 //! A document is valid JSON-LD when expansion succeeds. On top of that, terms that no
 //! `@context` defines are reported as warnings, because processors silently drop them and
-//! that is the most common JSON-LD authoring mistake.
+//! that is the most common JSON-LD authoring mistake. IRIs in a well-known vocabulary's
+//! namespace that the vocabulary does not define are warned about too (see [`crate::terms`]).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -18,15 +19,17 @@ use json_ld::{
 
 use crate::cst::{self, Kind, LineIndex, Node, Span, escape_pointer_token};
 use crate::problem::{Problem, Severity, Source};
+use crate::terms;
 use crate::uri::Fetch;
 
-/// Well-known contexts shipped with the application, so common vocabularies validate offline.
+/// Contexts shipped with the application, so the vocabularies they define validate offline:
+/// schema.org, the W3ID security vocabulary (v2 imports v1) and OAPR v1.
 const BUNDLED_CONTEXTS: &[(&str, &str)] = &[
     ("schema.org", include_str!("../contexts/schema.org.jsonld")),
     ("schema.org/docs/jsonldcontext.jsonld", include_str!("../contexts/schema.org.jsonld")),
-    ("www.w3.org/ns/activitystreams", include_str!("../contexts/activitystreams.jsonld")),
-    ("www.w3.org/2018/credentials/v1", include_str!("../contexts/credentials-v1.jsonld")),
-    ("www.w3.org/ns/credentials/v2", include_str!("../contexts/credentials-v2.jsonld")),
+    ("w3id.org/security/v1", include_str!("../contexts/security-v1.jsonld")),
+    ("w3id.org/security/v2", include_str!("../contexts/security-v2.jsonld")),
+    ("authenticmemory.org/ns/oapr/v1/oapr.jsonld", include_str!("../contexts/oapr-v1.jsonld")),
 ];
 
 /// Returns the bundled context for `url`, ignoring `http`/`https` and a trailing slash.
@@ -76,12 +79,18 @@ pub fn validate(text: &str, document_uri: Option<&str>, fetch: Arc<dyn Fetch>) -
     let Ok((value, _)) = JsonValue::parse_str(text) else { return Vec::new() };
     let base = document_uri.and_then(|uri| IriBuf::new(uri.to_owned()).ok());
     let document = JsonLdDocument::new(base.clone(), None, value);
-    let loader = ContextLoader(fetch);
+    let loader = ContextLoader(Arc::clone(&fetch));
     let index = LineIndex::new(text);
     let relaxed =
         JsonLdOptions { expansion_policy: JsonLdExpansionPolicy::Relaxed, ..JsonLdOptions::default() };
     match document.expand_with(&loader, relaxed) {
-        Ok(expanded) => undefined_term_problems(&expanded.to_json(), &root, &index),
+        Ok(expanded) => {
+            let expanded = expanded.to_json();
+            let mut problems = undefined_term_problems(&expanded, &root, &index);
+            problems.extend(terms::problems(&expanded, text, &root, &index, base.as_deref(), fetch.as_ref()));
+            problems.sort_by_key(|p| p.start.map(|s| s.offset));
+            problems
+        }
         Err(error) => vec![expansion_problem(&error, base.as_deref(), &root, &index)],
     }
 }
@@ -270,7 +279,9 @@ mod tests {
         let text = r#"{"@context":"https://schema.org","@type":"Person","name":"Ada","jobTitle":"Engineer"}"#;
         assert_eq!(check(text), []);
         assert!(bundled_context("http://schema.org/").is_some());
-        assert!(bundled_context("https://www.w3.org/ns/activitystreams").is_some());
+        assert!(bundled_context("https://w3id.org/security/v2").is_some());
+        assert!(bundled_context("https://authenticmemory.org/ns/oapr/v1/oapr.jsonld").is_some());
+        assert!(bundled_context("https://www.w3.org/ns/activitystreams").is_none());
         assert!(bundled_context("https://example.org/ctx").is_none());
     }
 

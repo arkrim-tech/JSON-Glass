@@ -19,13 +19,16 @@
     "test:unit": "node --test tests/unit/*.test.js",
     "test:e2e": "node tests/e2e/run.mjs",
     "test": "bash scripts/pre-commit.sh",
-    "test:full": "FULL=1 bash scripts/pre-commit.sh"
+    "test:full": "FULL=1 bash scripts/pre-commit.sh",
+    "vocabularies": "node scripts/vocabularies.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@tauri-apps/cli": "^2.13.0",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
-    "prettier": "^3.10.2"
+    "n3": "^2.13.12",
+    "prettier": "^3.10.2",
+    "rdfxml-streaming-parser": "^3.3.0"
   }
 }

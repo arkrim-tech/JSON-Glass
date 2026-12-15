@@ -226,6 +226,22 @@ const TESTS = [
     },
   ],
   [
+    'warns about a misspelt vocabulary term and suggests the right one',
+    async (s, vault) => {
+      const record = {
+        '@context': { prov: 'http://www.w3.org/ns/prov#' },
+        '@type': 'prov:Entity',
+        'prov:wasGeneratedby': { '@id': 'https://example.org/run/1' },
+      };
+      writeFileSync(join(vault, 'linked-data/provenance.jsonld'), `${JSON.stringify(record, null, 2)}\n`);
+      await runCommand(s, 'refresh file list');
+      await openFromExplorer(s, 'linked-data/provenance.jsonld');
+      const text = await s.execute(page.rightBar);
+      assert.match(text, /1 warning/);
+      assert.match(text, /which is not defined by PROV-O\. Did you mean "prov:wasGeneratedBy"\?/);
+    },
+  ],
+  [
     'explains a syntax error while typing and refuses to format',
     async (s) => {
       await openFromExplorer(s, 'data/ada.json');
