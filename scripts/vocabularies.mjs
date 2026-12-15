@@ -48,7 +48,7 @@ const XSD_DATATYPES = [
  * maps a few (such as `variablesMeasured`) that schema.org has dropped. Licences are recorded in NOTICE.md.
  *
  * Not listed: EBUCore (CC BY-NC-SA 3.0, which needs a licensing decision before its terms
- * ship in an MIT app) and OAPR (no published term list yet).
+ * ship in an MIT app).
  */
 const VOCABULARIES = [
   { name: 'PROV-O', namespaces: ['http://www.w3.org/ns/prov#'], source: 'https://www.w3.org/ns/prov.ttl', format: 'text/turtle' },

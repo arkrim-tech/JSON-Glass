@@ -7,13 +7,13 @@ const URL = 'https://example.org/ns/v1';
 const cached = { url: URL, source: 'cached', path: '.json-glass/cache/example.org/ns-v1.json', downloadedAt: '2026-12-14T09:00:00Z' };
 const bundled = { url: 'https://schema.org', source: 'bundled' };
 const missing = { url: URL, source: 'missing' };
-const vault = { url: URL, source: 'vault', path: 'OAPR-schema.jsonld' };
+const vault = { url: URL, source: 'vault', path: 'record-schema.jsonld' };
 
 test('vault files are never checked online and offer nothing', () => {
   const row = describeRemote(vault, undefined, true);
   assert.equal(row.tone, 'ok');
   assert.equal(row.action, null);
-  assert.match(row.detail, /OAPR-schema\.jsonld.*Not checked online/);
+  assert.match(row.detail, /record-schema\.jsonld.*Not checked online/);
 });
 
 test('an up-to-date copy offers no download', () => {

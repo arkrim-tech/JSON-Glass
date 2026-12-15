@@ -80,9 +80,8 @@ Validation always uses a local copy of each linked vocabulary (a remote JSON-LD 
 1. a vault file mapped to the URL in the vault configuration, or a vault schema whose `$id` is
    the URL;
 2. a copy downloaded earlier into `.json-glass/cache` in the vault;
-3. one of the contexts bundled with the app: schema.org, the W3ID Security Vocabulary v1 and v2,
-   and OAPR v1 (`https://authenticmemory.org/ns/oapr/v1/oapr.jsonld`); see
-   [NOTICE.md](./NOTICE.md).
+3. one of the contexts bundled with the app: schema.org and the W3ID Security Vocabulary v1
+   and v2; see [NOTICE.md](./NOTICE.md).
 
 The Problems panel lists each linked vocabulary under _Linked vocabularies_ with the copy it uses.
 Once per session it asks the URL whether a newer version exists. This is the app's only network

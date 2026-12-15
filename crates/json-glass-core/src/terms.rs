@@ -678,9 +678,13 @@ mod tests {
     }
 
     #[test]
-    fn records_using_the_bundled_oapr_context_are_checked_offline() {
-        let text = r#"{"@context": "https://authenticmemory.org/ns/oapr/v1/oapr.jsonld",
-            "@type": "oapr:ProofRecord",
+    fn nested_preservation_metadata_is_checked() {
+        let text = r#"{"@context": {
+                "dcterms": "http://purl.org/dc/terms/",
+                "premis": "http://www.loc.gov/premis/rdf/v3/",
+                "hashfn": "http://id.loc.gov/vocabulary/preservation/cryptographicHashFunctions/"
+            },
+            "@type": "premis:File",
             "dcterms:creatd": "2026-01-01",
             "premis:fixity": {"premis:messageDigestAlgorithm": {"@id": "hashfn:sha256"}}}"#;
         let warnings = check(text);
@@ -737,7 +741,7 @@ mod tests {
 
     #[test]
     fn the_bundled_contexts_define_only_known_terms() {
-        for name in ["schema.org.jsonld", "security-v1.jsonld", "security-v2.jsonld", "oapr-v1.jsonld"] {
+        for name in ["schema.org.jsonld", "security-v1.jsonld", "security-v2.jsonld"] {
             let text =
                 std::fs::read_to_string(format!("{}/contexts/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
             assert_eq!(check(&text), Vec::<(String, String)>::new(), "{name}");

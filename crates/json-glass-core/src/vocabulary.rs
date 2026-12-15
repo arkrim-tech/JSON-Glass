@@ -127,7 +127,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_bundled_lists_parse_and_cover_the_oapr_vocabularies() {
+    fn the_bundled_lists_parse_and_cover_the_expected_vocabularies() {
         let names: Vec<&str> = vocabularies().iter().map(|v| v.name.as_str()).collect();
         for expected in
             ["PROV-O", "PREMIS 3", "DCMI Metadata Terms", "FOAF", "Schema.org", "SKOS", "PREMIS Event Type"]

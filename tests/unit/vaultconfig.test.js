@@ -5,12 +5,12 @@ import { draftErrors, fromDraft, isAbsoluteUrl, missingFiles, moveItem, splitPat
 
 const CONFIG = {
   schemas: [
-    { fileMatch: ['OAPR-Example1.json'], schema: 'OAPR-schema.json' },
+    { fileMatch: ['record.json'], schema: 'record-schema.json' },
     { fileMatch: ['data/*.json', 'more/**/*.json'], schema: 'schemas/person.json' },
   ],
   contexts: {
     'https://z.example/ctx': 'z.jsonld',
-    'https://authenticmemory.org/ns/oapr/v1/namespaced': 'OAPR-schema.jsonld',
+    'https://a.example/ctx': 'record-schema.jsonld',
   },
 };
 
@@ -19,7 +19,7 @@ test('settings round-trip through editable rows', () => {
   assert.equal(draft.schemas[1].patterns, 'data/*.json, more/**/*.json');
   assert.deepEqual(
     draft.contexts.map((row) => row.url),
-    ['https://authenticmemory.org/ns/oapr/v1/namespaced', 'https://z.example/ctx'],
+    ['https://a.example/ctx', 'https://z.example/ctx'],
   );
   assert.deepEqual(fromDraft(draft), CONFIG);
 });
@@ -28,7 +28,7 @@ test('rows are copies, so editing them leaves the settings alone', () => {
   const draft = toDraft(CONFIG);
   draft.schemas[0].schema = 'other.json';
   draft.contexts.pop();
-  assert.equal(CONFIG.schemas[0].schema, 'OAPR-schema.json');
+  assert.equal(CONFIG.schemas[0].schema, 'record-schema.json');
   assert.equal(Object.keys(CONFIG.contexts).length, 2);
 });
 
@@ -92,6 +92,6 @@ test('moveItem swaps neighbours and stops at the ends', () => {
 
 test('missingFiles lists referenced files that are not in the vault', () => {
   const draft = toDraft(CONFIG);
-  const missing = missingFiles(draft, new Set(['OAPR-schema.json', 'OAPR-schema.jsonld']));
+  const missing = missingFiles(draft, new Set(['record-schema.json', 'record-schema.jsonld']));
   assert.deepEqual([...missing].sort(), ['schemas/person.json', 'z.jsonld']);
 });

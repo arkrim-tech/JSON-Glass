@@ -23,13 +23,12 @@ use crate::terms;
 use crate::uri::Fetch;
 
 /// Contexts shipped with the application, so the vocabularies they define validate offline:
-/// schema.org, the W3ID security vocabulary (v2 imports v1) and OAPR v1.
+/// schema.org and the W3ID security vocabulary (v2 imports v1).
 const BUNDLED_CONTEXTS: &[(&str, &str)] = &[
     ("schema.org", include_str!("../contexts/schema.org.jsonld")),
     ("schema.org/docs/jsonldcontext.jsonld", include_str!("../contexts/schema.org.jsonld")),
     ("w3id.org/security/v1", include_str!("../contexts/security-v1.jsonld")),
     ("w3id.org/security/v2", include_str!("../contexts/security-v2.jsonld")),
-    ("authenticmemory.org/ns/oapr/v1/oapr.jsonld", include_str!("../contexts/oapr-v1.jsonld")),
 ];
 
 /// Returns the bundled context for `url`, ignoring `http`/`https` and a trailing slash.
@@ -280,7 +279,6 @@ mod tests {
         assert_eq!(check(text), []);
         assert!(bundled_context("http://schema.org/").is_some());
         assert!(bundled_context("https://w3id.org/security/v2").is_some());
-        assert!(bundled_context("https://authenticmemory.org/ns/oapr/v1/oapr.jsonld").is_some());
         assert!(bundled_context("https://www.w3.org/ns/activitystreams").is_none());
         assert!(bundled_context("https://example.org/ctx").is_none());
     }
