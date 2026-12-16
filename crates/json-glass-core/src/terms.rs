@@ -108,7 +108,8 @@ enum Step {
 }
 
 /// Reads a context value (a URL, an object, `null` or an array of them) into steps.
-/// Consecutive objects share one layer, so the number of layers stays small.
+/// Consecutive objects share one layer, so the number of layers stays small. An array inside the
+/// array is not valid JSON-LD; expansion rejects such a document before this check runs.
 fn steps(context: &Value, base: Option<&Iri>) -> Vec<Step> {
     let items = match context {
         Value::Array(items) => items.as_slice(),
@@ -777,6 +778,14 @@ mod tests {
             }
         }
         assert_eq!(fetch.0.load(Ordering::Relaxed), MAX_CONTEXTS);
+    }
+
+    #[test]
+    fn a_nested_context_array_is_an_error_and_is_not_checked_for_terms() {
+        let text = r#"{"@context": [[{"prov": "http://www.w3.org/ns/prov#"}]], "prov:generatd": "x"}"#;
+        let problems = validate(text, Some("vault:///test.jsonld"), Arc::new(Remote));
+        let codes: Vec<&str> = problems.iter().map(|p| p.code.as_str()).collect();
+        assert_eq!(codes, ["json-ld/invalid-context-entry"]);
     }
 
     #[test]
