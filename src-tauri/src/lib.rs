@@ -1,8 +1,10 @@
 //! JSON Glass desktop host: a thin Tauri 2 layer over `json-glass-core`.
 //!
-//! The host opens no network listener and makes no network request. The UI is static files
-//! embedded in the binary, and it reaches the file system only through the vault-scoped
-//! commands in [`commands`].
+//! The host opens no network listener. Its only outgoing requests check the vocabularies that
+//! open documents link, in [`remote`]: automatically when the "Check online for updates"
+//! setting is on, otherwise only when the owner asks. The UI is static files embedded in the
+//! binary, and it reaches the file system only through the vault-scoped commands in
+//! [`commands`].
 
 mod commands;
 mod remote;
@@ -60,6 +62,7 @@ pub fn run() {
             commands::delete_entry,
             commands::search_vault,
             commands::analyze,
+            commands::close_document,
             commands::format_text,
             commands::vault_config,
             commands::associate_schema,

@@ -7,6 +7,7 @@ import { checkLinked } from './remote.js';
 import { settings, updateSettings } from './settings.js';
 import { bus, state } from './state.js';
 import { associateSchema, createFileIn, createFolderIn, mapContext, pickVault, refreshConfig, refreshEntries } from './vault.js';
+import { mappedPath } from './vaultconfig.js';
 import { copyText } from './views/explorer.js';
 import { openVaultSettings } from './views/vaultsettings.js';
 import { confirmDialog } from './widgets/modal.js';
@@ -107,7 +108,7 @@ export async function chooseTargetForSchema(schemaPath) {
  * @returns {Promise<void>} Resolves when the mapping is saved or the picker dismissed.
  */
 export async function chooseLocalCopyFor(url) {
-  const current = state.config.contexts?.[url];
+  const current = mappedPath(state.config, url);
   const items = fileItems().map((item) => ({ ...item, detail: item.value === current ? 'current' : '' }));
   const picked = await openPalette({
     placeholder: `Local copy of ${url}…`,

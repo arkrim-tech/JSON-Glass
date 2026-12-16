@@ -82,7 +82,8 @@ impl CacheIndex {
         }
     }
 
-    /// Returns the entry for `url`, ignoring any fragment.
+    /// Returns the entry for `url`, ignoring any fragment, without looking at its file. Use
+    /// [`CacheIndex::verified_entry_from_disk`] before relying on the copy.
     pub fn get(&self, url: &str) -> Option<&CacheEntry> {
         self.entries.get(cache_key(url))
     }
@@ -110,7 +111,8 @@ impl CacheIndex {
     ) -> Result<CacheEntry, String> {
         check_document(&download.text)?;
         let key = cache_key(url).to_owned();
-        let path = self.get(&key).map_or_else(|| file_path_for(&key), |entry| entry.path.clone());
+        // Never taken from the index: an edited index could name any other vault file.
+        let path = file_path_for(&key);
         vault.write_file(&path, &download.text).map_err(|e| e.to_string())?;
         let entry = CacheEntry {
             path,
@@ -126,9 +128,16 @@ impl CacheIndex {
     }
 }
 
-/// Returns `true` for the URLs the cache can hold: `http` and `https`.
+/// Returns `true` for the URLs the cache can hold: `http` and `https`, in any letter case.
 pub fn is_remote(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
+    strip_http_scheme(url).is_some()
+}
+
+/// Returns what follows `http://` or `https://` in `url`, or `None` for any other scheme.
+/// Schemes are case-insensitive (RFC 3986 §3.1).
+pub fn strip_http_scheme(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
+    (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(rest)
 }
 
 /// Returns `url` without its fragment, which never changes the document served.
@@ -252,6 +261,20 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_index_cannot_redirect_an_update_to_another_file() {
+        let (dir, vault) = vault();
+        std::fs::write(dir.path().join("mine.json"), "{\"keep\":true}").unwrap();
+        let mut index = CacheIndex::default();
+        let url = "https://a.example/c";
+        let mut entry = index.store_on_disk(&vault, url, &download("{}"), "t1").unwrap();
+        entry.path = "mine.json".into();
+        index.entries.insert(url.into(), entry);
+        let updated = index.store_on_disk(&vault, url, &download("{\"x\":1}"), "t2").unwrap();
+        assert_eq!(updated.path, file_path_for(url));
+        assert_eq!(vault.read_file("mine.json").unwrap(), "{\"keep\":true}");
+    }
+
+    #[test]
     fn a_changed_or_deleted_copy_is_not_trusted() {
         let (dir, vault) = vault();
         let mut index = CacheIndex::default();
@@ -301,6 +324,7 @@ mod tests {
         assert!(
             is_remote("http://a")
                 && is_remote("https://a")
+                && is_remote("HTTPS://a")
                 && !is_remote("vault:///a")
                 && !is_remote("urn:x")
         );

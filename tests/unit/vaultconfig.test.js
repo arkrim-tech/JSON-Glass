@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { draftErrors, fromDraft, isAbsoluteUrl, missingFiles, moveItem, splitPatterns, toDraft, withContextMapping } from '../../ui/js/vaultconfig.js';
+import {
+  draftErrors,
+  fromDraft,
+  isAbsoluteUrl,
+  joinPatterns,
+  mappedPath,
+  missingFiles,
+  moveItem,
+  splitPatterns,
+  toDraft,
+  withContextMapping,
+} from '../../ui/js/vaultconfig.js';
 
 const CONFIG = {
   schemas: [
@@ -38,6 +49,15 @@ test('missing sections read as empty', () => {
 
 test('patterns split on commas and new lines and are trimmed', () => {
   assert.deepEqual(splitPatterns(' a.json,\n b/*.json ,, '), ['a.json', 'b/*.json']);
+});
+
+test('patterns with commas, backslashes and outer spaces survive editing', () => {
+  const fileMatch = ['a, b.json', 'c\\d.json', 'e\\,f.json', ' g.json ', '  h.json', ' ', 'i\\', 'j\nk.json', 'l*.json'];
+  assert.deepEqual(splitPatterns(joinPatterns(fileMatch)), fileMatch);
+  const config = { schemas: [{ fileMatch, schema: 's.json' }], contexts: {} };
+  assert.deepEqual(fromDraft(toDraft(config)), config);
+  assert.equal(joinPatterns(['a,b.json', 'c.json']), 'a\\,b.json, c.json');
+  assert.deepEqual(splitPatterns('a\\,b.json, c\\d.json'), ['a,b.json', 'c\\d.json']);
 });
 
 test('fromDraft trims URLs, paths and schema names', () => {
@@ -79,6 +99,15 @@ test('withContextMapping adds or replaces one mapping without changing the input
   assert.equal(CONFIG.contexts['https://z.example/ctx'], 'z.jsonld');
   assert.equal(changed.schemas, CONFIG.schemas);
   assert.deepEqual(withContextMapping({}, 'https://a.example', 'a.jsonld'), { schemas: [], contexts: { 'https://a.example': 'a.jsonld' } });
+});
+
+test('a fragment does not make a mapping a different one', () => {
+  assert.equal(mappedPath(CONFIG, 'https://z.example/ctx#v'), 'z.jsonld');
+  assert.equal(mappedPath({ contexts: { 'https://a.example/s#': 's.json' } }, 'https://a.example/s#'), 's.json');
+  assert.equal(mappedPath(CONFIG, 'https://other.example/'), undefined);
+  assert.equal(mappedPath({}, 'https://other.example/'), undefined);
+  const changed = withContextMapping({ contexts: { 'https://a.example/s#': 'old.json' } }, 'https://a.example/s#', 'new.json');
+  assert.deepEqual(changed.contexts, { 'https://a.example/s': 'new.json' });
 });
 
 test('moveItem swaps neighbours and stops at the ends', () => {

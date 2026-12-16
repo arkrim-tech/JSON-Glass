@@ -128,5 +128,60 @@ export function urlsToCheck(uses, alreadyChecked, force) {
   return uses.filter((use) => use.source !== 'vault' && (force || !alreadyChecked(use.url))).map((use) => use.url);
 }
 
+/**
+ * The latest check per URL in one vault. An answer is recorded only while the check that asked
+ * for it is still the latest one, so late answers never show up in another vault.
+ */
+export class CheckLog {
+  /** @type {Map<string, RemoteCheck>} */
+  #checks = new Map();
+
+  /**
+   * Returns the latest check of a URL.
+   *
+   * @param {string} url The vocabulary's URL.
+   * @returns {RemoteCheck|undefined} The check, if there is one.
+   */
+  get(url) {
+    return this.#checks.get(url);
+  }
+
+  /**
+   * Records that a check of a URL started.
+   *
+   * @param {string} url The vocabulary's URL.
+   * @returns {(outcome: RemoteCheck) => boolean} Records the outcome; returns `false` and does
+   *   nothing when the log was cleared or the URL was recorded again meanwhile.
+   */
+  begin(url) {
+    const started = { status: 'checking' };
+    this.#checks.set(url, started);
+    return (outcome) => this.replace(url, started, outcome);
+  }
+
+  /**
+   * Replaces a URL's check, unless it is no longer the one the caller saw.
+   *
+   * @param {string} url The vocabulary's URL.
+   * @param {RemoteCheck|undefined} seen The check the caller saw.
+   * @param {RemoteCheck} next The new check.
+   * @returns {boolean} `true` when it was replaced.
+   */
+  replace(url, seen, next) {
+    if (!seen || this.#checks.get(url) !== seen) return false;
+    this.#checks.set(url, next);
+    return true;
+  }
+
+  /**
+   * Forgets every check, when another vault opens.
+   *
+   * @returns {void}
+   */
+  clear() {
+    this.#checks.clear();
+  }
+}
+
 /** Labels of the actions {@link describeRemote} offers. */
 export const ACTION_LABELS = Object.freeze({ download: 'Download', update: 'Download update', check: 'Check now' });
