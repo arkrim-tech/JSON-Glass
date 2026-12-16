@@ -19,6 +19,8 @@ These rules apply to people and to AI agents.
 
 ## Design rules
 
+- **Generic JSON app.** JSON Glass works with any JSON, JSON Schema or JSON-LD. Files, contexts, schemas
+  and code that serve one project or record format do not belong in this repository.
 - **Offline and private.** The app has no telemetry and works fully offline. Its only network
   traffic is the linked-vocabulary check in [`src-tauri/src/remote.rs`](./src-tauri/src/remote.rs):
   a size-limited GET of a context or schema URL that an open document names, conditional when the
