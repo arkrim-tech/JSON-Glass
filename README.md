@@ -325,5 +325,6 @@ for release notes.
 ## Licence
 
 MIT. See [LICENSE](./LICENSE) and [NOTICE.md](./NOTICE.md). The installers include both, with the
-licence texts of the bundled contexts and Rust dependencies; in the app, open _About_, then
-_Licences_.
+W3C, Microsoft WebView2 and Rust dependency licence texts; in the app, open _About_, then
+_Licences_. Creative Commons licences, such as the one for the Schema.org context, are linked from
+NOTICE.md.

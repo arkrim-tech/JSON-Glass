@@ -62,6 +62,9 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF 
 IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.`;
 
+/** The official MPL 2.0 text (https://www.mozilla.org/media/MPL/2.0/index.txt), for the same case. */
+const MPL_2 = tidy(readFileSync(join(ROOT, 'scripts/MPL-2.0.txt'), 'utf8'));
+
 /**
  * Lists the third-party crates linked into the application on any release target.
  *
@@ -130,17 +133,16 @@ function tidy(text) {
  * Returns the standard text for a crate that ships no licence file.
  *
  * @param {object} entry A cargo package.
- * @param {string|undefined} mpl The MPL 2.0 text, taken from a crate that ships it.
  * @returns {string} The text, with the crate's authors as copyright holders.
  * @throws {Error} When the licence has no standard text here; add one rather than skip the crate.
  */
-function standardText(entry, mpl) {
+function standardText(entry) {
   const authors = entry.authors.map((author) => author.replace(/\s*<[^>]*>/, '')).join(', ');
   const copyright = `Copyright (c) ${authors || `the ${entry.name} authors`}`;
   const licence = entry.license ?? '';
   if (/\bMIT\b(?!-)/.test(licence) && !/\bAND\b/i.test(licence)) return `${copyright}\n\n${MIT}`;
   if (licence === 'BSD-3-Clause') return `${copyright}\n\n${BSD_3_CLAUSE}`;
-  if (licence === 'MPL-2.0' && mpl) return mpl;
+  if (licence === 'MPL-2.0') return `${copyright}\n\n${MPL_2}`;
   throw new Error(`${entry.name} ${entry.version} ("${licence}") ships no licence file and has no standard text here.`);
 }
 
@@ -152,13 +154,12 @@ function standardText(entry, mpl) {
 function build() {
   const packages = shippedPackages();
   const texts = new Map(packages.map((entry) => [entry, licenceTexts(entry)]));
-  const mpl = packages.filter((entry) => entry.license === 'MPL-2.0').flatMap((entry) => texts.get(entry))[0];
   const groups = new Map();
   const add = (text, line) => groups.set(text, [...(groups.get(text) ?? []), line]);
   for (const entry of packages) {
     const line = `${entry.name} ${entry.version} (${entry.license ?? 'see text'}) https://crates.io/crates/${entry.name}/${entry.version}`;
     const found = texts.get(entry);
-    for (const text of new Set(found.length > 0 ? found : [standardText(entry, mpl)])) add(text, line);
+    for (const text of new Set(found.length > 0 ? found : [standardText(entry)])) add(text, line);
   }
   add(`Copyright (c) The Rust Project Contributors\n\n${MIT}`, 'Rust standard library (MIT OR Apache-2.0) https://github.com/rust-lang/rust');
   const intro = [

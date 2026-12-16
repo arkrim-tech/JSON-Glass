@@ -179,7 +179,7 @@ export async function openLicences() {
     notifyError('Reading the licences', error);
     return;
   }
-  const text = h('pre.licence-text', { tabindex: '0', 'aria-label': 'Licence text' }, licences[0].text);
+  const text = h('pre.licence-text', { tabIndex: 0, 'aria-label': 'Licence text' }, licences[0].text);
   const show = (event) => {
     text.textContent = licences[event.target.value].text;
     text.scrollTop = 0;
