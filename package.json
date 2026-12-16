@@ -20,7 +20,8 @@
     "test:e2e": "node tests/e2e/run.mjs",
     "test": "bash scripts/pre-commit.sh",
     "test:full": "FULL=1 bash scripts/pre-commit.sh",
-    "vocabularies": "node scripts/vocabularies.mjs"
+    "vocabularies": "node scripts/vocabularies.mjs",
+    "licences": "node scripts/licences.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

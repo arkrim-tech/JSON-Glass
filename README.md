@@ -299,19 +299,32 @@ sources):
 npm run vocabularies
 ```
 
+### Dependency licences
+
+[`LICENSES/rust-dependencies.txt`](./LICENSES/rust-dependencies.txt) holds the licence texts of the
+Rust crates in the application. The quality gate fails when it does not match `Cargo.lock`. To
+refresh it after a dependency change:
+
+```sh
+npm run licences
+```
+
 ## Project layout
 
-| Path                                                 | Contents                                                                                            |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| [`crates/json-glass-core`](./crates/json-glass-core) | Parser, formatter, validators, vault file access and the vocabulary cache index. No UI, no network. |
-| [`src-tauri`](./src-tauri)                           | The Tauri 2 desktop host and its commands.                                                          |
-| [`ui`](./ui)                                         | The user interface: plain ES modules, HTML and CSS.                                                 |
-| [`tests`](./tests)                                   | JavaScript unit tests and the end-to-end suite.                                                     |
-| [`scripts`](./scripts)                               | Setup script, the local quality gate and the vocabulary term list generator.                        |
+| Path                                                 | Contents                                                                                              |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [`crates/json-glass-core`](./crates/json-glass-core) | Parser, formatter, validators, vault file access and the vocabulary cache index. No UI, no network.   |
+| [`src-tauri`](./src-tauri)                           | The Tauri 2 desktop host and its commands.                                                            |
+| [`ui`](./ui)                                         | The user interface: plain ES modules, HTML and CSS.                                                   |
+| [`tests`](./tests)                                   | JavaScript unit tests and the end-to-end suite.                                                       |
+| [`scripts`](./scripts)                               | Setup script, the local quality gate, and the vocabulary term list and dependency licence generators. |
 
 See [AGENTS.md](./AGENTS.md) for the contribution workflow and [CHANGELOG.md](./CHANGELOG.md)
 for release notes.
 
 ## Licence
 
-MIT. See [LICENSE](./LICENSE) and [NOTICE.md](./NOTICE.md).
+MIT. See [LICENSE](./LICENSE) and [NOTICE.md](./NOTICE.md). The installers include both, with the
+W3C, Microsoft WebView2 and Rust dependency licence texts; in the app, open _About_, then
+_Licences_. Creative Commons licences, such as the one for the Schema.org context, are linked from
+NOTICE.md.

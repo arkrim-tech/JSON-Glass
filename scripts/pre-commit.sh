@@ -10,11 +10,12 @@
 #   5. prettier    formatting of JavaScript, CSS, JSON and Markdown
 #   6. eslint      JavaScript lint
 #   7. unit tests  node --test over tests/unit
-#   8. e2e         the real application through WebDriver, only with FULL=1
+#   8. licences    LICENSES/rust-dependencies.txt matches Cargo.lock
+#   9. e2e         the real application through WebDriver, only with FULL=1
 #
 # Reports are written to reports/ (ignored by git).
 #
-# Usage: bash scripts/pre-commit.sh           fast gates (0 to 7)
+# Usage: bash scripts/pre-commit.sh           fast gates (0 to 8)
 #        FULL=1 bash scripts/pre-commit.sh    all gates, including end-to-end tests
 
 set -uo pipefail
@@ -85,8 +86,9 @@ gate "4. cargo test" run_cargo_tests
 gate "5. prettier" npx --no-install prettier --check --log-level warn .
 gate "6. eslint" npx --no-install eslint .
 gate "7. unit tests" run_unit_tests
+gate "8. licences" node scripts/licences.mjs --check
 if [ "${FULL:-0}" = "1" ]; then
-  gate "8. end-to-end tests" run_e2e_tests
+  gate "9. end-to-end tests" run_e2e_tests
   echo "✅ All gates passed (full run, including end-to-end tests)."
 else
   echo "✅ Fast gates passed. Run FULL=1 bash scripts/pre-commit.sh before merging."

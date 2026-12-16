@@ -73,4 +73,5 @@ export const host = {
   setDirty: (dirty) => invoke('set_dirty', { dirty }),
   closeWindow: () => invoke('close_window'),
   appVersion: () => invoke('app_version'),
+  licences: () => invoke('licences'),
 };

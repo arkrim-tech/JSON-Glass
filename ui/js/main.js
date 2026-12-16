@@ -14,7 +14,7 @@ import { createDocView } from './views/docview.js';
 import { createExplorer } from './views/explorer.js';
 import { createRightBar } from './views/rightbar.js';
 import { createSearchPanel } from './views/search.js';
-import { openAbout, openSettings } from './views/settingsview.js';
+import { openAbout, openLicences, openSettings } from './views/settingsview.js';
 import { openVaultSettings } from './views/vaultsettings.js';
 import { createStatusBar } from './views/statusbar.js';
 import { createTabBar } from './views/tabs.js';
@@ -134,6 +134,7 @@ function buildApp() {
     { id: 'view.toggleRight', title: 'Toggle right sidebar', keys: 'Mod+Shift+B', run: () => updateSettings({ rightOpen: !settings.rightOpen }) },
     { id: 'app.settings', title: 'Open settings', keys: 'Mod+,', run: openSettings },
     { id: 'app.about', title: 'About JSON Glass', run: openAbout },
+    { id: 'app.licences', title: 'Show licences', run: openLicences },
   ]);
   const ribbon = h(
     'nav.ribbon',

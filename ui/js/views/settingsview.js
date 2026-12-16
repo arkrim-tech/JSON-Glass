@@ -7,6 +7,7 @@ import { h } from '../dom.js';
 import { settings, updateSettings } from '../settings.js';
 import { state } from '../state.js';
 import { openModal } from '../widgets/modal.js';
+import { notifyError } from '../widgets/toast.js';
 import { openVaultSettings } from './vaultsettings.js';
 
 /**
@@ -154,5 +155,44 @@ export async function openAbout() {
     ),
     h('p.about-small', {}, 'JSON Schema drafts 4, 6, 7, 2019-09 and 2020-12 · JSON-LD 1.1 · MIT licence'),
   );
-  await openModal({ title: 'About JSON Glass', body, buttons: [{ label: 'Close', value: true, primary: true }] });
+  const result = await openModal({
+    title: 'About JSON Glass',
+    body,
+    buttons: [
+      { label: 'Licences', value: 'licences' },
+      { label: 'Close', value: true, primary: true },
+    ],
+  });
+  if (result === 'licences') await openLicences();
+}
+
+/**
+ * Opens the Licences dialog: JSON Glass's own licence, third-party notices and licence texts.
+ *
+ * @returns {Promise<void>} Resolves when the dialog closes.
+ */
+export async function openLicences() {
+  let licences;
+  try {
+    licences = await host.licences();
+  } catch (error) {
+    notifyError('Reading the licences', error);
+    return;
+  }
+  const text = h('pre.licence-text', { tabIndex: 0, 'aria-label': 'Licence text' }, licences[0].text);
+  const show = (event) => {
+    text.textContent = licences[event.target.value].text;
+    text.scrollTop = 0;
+  };
+  const picker = h(
+    'select.select.licence-picker',
+    { 'aria-label': 'Licence', onchange: show },
+    ...licences.map((licence, index) => h('option', { value: String(index) }, licence.title)),
+  );
+  await openModal({
+    title: 'Licences',
+    body: h('div', {}, picker, text),
+    className: 'modal-wide',
+    buttons: [{ label: 'Close', value: true, primary: true }],
+  });
 }

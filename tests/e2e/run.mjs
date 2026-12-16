@@ -353,6 +353,25 @@ const TESTS = [
     },
   ],
   [
+    'shows the application and third-party licences',
+    async (s) => {
+      await runCommand(s, 'show licences');
+      await s.waitFor('the licences dialog', 'return Boolean(document.querySelector(".licence-text"))');
+      const text = 'return document.querySelector(".licence-text").textContent';
+      assert.match(await s.execute(text), /MIT License/);
+      const focus = 'const t = document.querySelector(".licence-text"); t.focus(); return document.activeElement === t';
+      assert.equal(await s.execute(focus), true, 'the licence text can be scrolled from the keyboard');
+      const titles = await s.execute('return [...document.querySelectorAll(".licence-picker option")].map((o) => o.textContent)');
+      assert.ok(titles.includes('Third-party notices'));
+      await s.execute('const p = document.querySelector(".licence-picker"); p.value = String(arguments[0]); p.dispatchEvent(new Event("change"));', [
+        titles.indexOf('Rust dependencies'),
+      ]);
+      assert.match(await s.execute(text), /crates\.io\/crates\/json-ld\//);
+      await s.execute('document.querySelector(".modal-footer .primary").click()');
+      await s.waitFor('the licences dialog to close', 'return !document.querySelector(".modal-overlay")');
+    },
+  ],
+  [
     'switches to the light theme from the command palette',
     async (s) => {
       await runCommand(s, 'light theme');
