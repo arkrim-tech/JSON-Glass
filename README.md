@@ -31,6 +31,14 @@ and CSS with no framework, no runtime dependencies and no build step.
 - **Validate JSON-LD**: any file with an `@context` is expanded with a JSON-LD 1.1 processor.
   Invalid contexts, invalid keywords and properties that no context defines (usually typos) are
   reported at their position.
+- **Check vocabulary terms**: a property, type or identifier in the namespace of a well-known
+  vocabulary must be a term that vocabulary defines, so `prov:wasGeneratedby` gets a warning
+  with _Did you mean "prov:wasGeneratedBy"?_ (a suggestion appears when a defined term is
+  close enough). The bundled term lists cover PROV-O, PREMIS 3 and
+  the Library of Congress preservation vocabularies (event type, event outcome, event related
+  agent role, cryptographic hash functions), DCMI Metadata Terms and Type Vocabulary, the
+  Security Vocabulary, FOAF, Schema.org, SKOS, RDF, RDF Schema and the XML Schema datatypes.
+  Term definitions in an inline `@context` are checked the same way.
 - **Search the vault**, jump to any file with fuzzy search, and run every action from the
   command palette.
 - **Dark and light themes**, adjustable font size and indentation, optional format on save.
@@ -72,8 +80,8 @@ Validation always uses a local copy of each linked vocabulary (a remote JSON-LD 
 1. a vault file mapped to the URL in the vault configuration, or a vault schema whose `$id` is
    the URL;
 2. a copy downloaded earlier into `.json-glass/cache` in the vault;
-3. one of four contexts bundled with the app (schema.org, ActivityStreams 2.0, and Verifiable
-   Credentials v1 and v2; see [NOTICE.md](./NOTICE.md)).
+3. one of the contexts bundled with the app: schema.org and the W3ID Security Vocabulary v1
+   and v2; see [NOTICE.md](./NOTICE.md).
 
 The Problems panel lists each linked vocabulary under _Linked vocabularies_ with the copy it uses.
 Once per session it asks the URL whether a newer version exists. This is the app's only network
@@ -277,6 +285,20 @@ WebDriver for the system web view.
 Reports are written to `reports/`: `cargo-test.txt`, `unit.xml` (JUnit) and
 `e2e/results.json` with screenshots beside it.
 
+### Vocabulary term lists
+
+The vocabulary term lists in
+[`crates/json-glass-core/vocabularies/terms.json`](./crates/json-glass-core/vocabularies/terms.json)
+are generated from each vocabulary's published RDF, with two exceptions: the XML Schema
+datatypes, which have no RDF and are listed from the specification in the script, and terms that
+a bundled context maps into a vocabulary (the legacy security and schema.org terms), which are
+added so that documents using those contexts get no warnings. To refresh them (this downloads the
+sources):
+
+```sh
+npm run vocabularies
+```
+
 ## Project layout
 
 | Path                                                 | Contents                                                                                            |
@@ -285,7 +307,7 @@ Reports are written to `reports/`: `cargo-test.txt`, `unit.xml` (JUnit) and
 | [`src-tauri`](./src-tauri)                           | The Tauri 2 desktop host and its commands.                                                          |
 | [`ui`](./ui)                                         | The user interface: plain ES modules, HTML and CSS.                                                 |
 | [`tests`](./tests)                                   | JavaScript unit tests and the end-to-end suite.                                                     |
-| [`scripts`](./scripts)                               | Setup script and the local quality gate.                                                            |
+| [`scripts`](./scripts)                               | Setup script, the local quality gate and the vocabulary term list generator.                        |
 
 See [AGENTS.md](./AGENTS.md) for the contribution workflow and [CHANGELOG.md](./CHANGELOG.md)
 for release notes.

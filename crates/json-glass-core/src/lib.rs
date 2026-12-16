@@ -11,5 +11,7 @@ pub mod glob;
 pub mod jsonld;
 pub mod problem;
 pub mod schema;
+pub mod terms;
 pub mod uri;
 pub mod vault;
+pub mod vocabulary;

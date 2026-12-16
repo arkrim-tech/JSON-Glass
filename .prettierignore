@@ -7,3 +7,4 @@ crates/json-glass-core/contexts/
 examples/
 package-lock.json
 Cargo.lock
+crates/json-glass-core/vocabularies/
