@@ -5,6 +5,7 @@
 //! commands in [`commands`].
 
 mod commands;
+mod licences;
 mod remote;
 mod state;
 
@@ -70,6 +71,7 @@ pub fn run() {
             commands::set_dirty,
             commands::close_window,
             commands::app_version,
+            licences::licences,
         ])
         .run(tauri::generate_context!())
         .expect("JSON Glass could not start the platform webview");
