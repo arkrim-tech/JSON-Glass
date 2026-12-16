@@ -10,13 +10,13 @@ All notable changes to JSON Glass are recorded here. The format follows
 
 - A release workflow builds Linux, Windows and macOS installers into a draft GitHub release.
 - `npm run build:windows` cross-builds the Windows installer from Linux.
-- Vault settings dialog to add, edit, reorder and remove schema associations and remote URL
-  mappings, with per-row checks before saving.
+- Vault settings dialog to add, edit and remove schema associations and remote URL mappings, and
+  to reorder schema associations, with per-row checks before saving.
 - The Problems panel names a remote context or `$schema` URL that is not available offline and
   offers to map it to a vault file.
 - Linked vocabularies: the Problems panel lists every remote context and schema a document
   uses, with the local copy it validates against. JSON Glass checks each URL online once per
-  session (conditional GET; can be turned off in Settings), offers _Download_ or _Download update_
+  session (a conditional GET when the server supports it; can be turned off in Settings), offers _Download_ or _Download update_
   when the cache in `.json-glass/cache` is missing or out of date, and reports a connection error
   while validating with the cached copy when the server cannot be reached. Contexts served as
   HTML with a JSON-LD `Link` alternate (schema.org) are followed.

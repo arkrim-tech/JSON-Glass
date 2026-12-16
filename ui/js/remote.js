@@ -12,12 +12,12 @@
 import { host } from './backend.js';
 import { settings } from './settings.js';
 import { bus, state } from './state.js';
-import { urlsToCheck } from './remotestatus.js';
+import { CheckLog, urlsToCheck } from './remotestatus.js';
 import { notify, notifyError } from './widgets/toast.js';
 import { reanalyseAll } from './workspace.js';
 
-/** Latest check per URL in this session. @type {Map<string, import('./remotestatus.js').RemoteCheck>} */
-const checks = new Map();
+/** Latest check per URL since the vault was opened. */
+const checks = new CheckLog();
 
 /**
  * Returns the latest check of `url` in this session, if any.
@@ -38,7 +38,7 @@ export function remoteCheck(url) {
  */
 export async function checkLinked(doc, { force = false } = {}) {
   if (!force && !settings.checkVocabularies) return;
-  const urls = urlsToCheck(doc?.analysis?.remote ?? [], (url) => checks.has(url), force);
+  const urls = urlsToCheck(doc?.analysis?.remote ?? [], (url) => Boolean(checks.get(url)), force);
   await Promise.all(urls.map(checkUrl));
 }
 
@@ -49,12 +49,12 @@ export async function checkLinked(doc, { force = false } = {}) {
  * @returns {Promise<void>} Resolves when the host answered.
  */
 export async function checkUrl(url) {
-  checks.set(url, { status: 'checking' });
+  const finish = checks.begin(url);
   bus.emit('remote');
   try {
-    checks.set(url, await host.checkRemote(url));
+    finish(await host.checkRemote(url));
   } catch (error) {
-    checks.set(url, { status: 'failed', message: String(error?.message ?? error), connection: false });
+    finish({ status: 'failed', message: String(error?.message ?? error), connection: false });
   }
   bus.emit('remote');
 }
@@ -66,9 +66,10 @@ export async function checkUrl(url) {
  * @returns {Promise<void>} Resolves when the copy is saved and documents re-validated.
  */
 export async function downloadRemote(url) {
+  const offered = checks.get(url);
   try {
     const entry = await host.saveRemote(url);
-    checks.set(url, { status: 'current' });
+    checks.replace(url, offered, { status: 'current' });
     notify(`Saved ${url} in the vault (${entry.path}).`, 'success');
     reanalyseAll();
   } catch (error) {

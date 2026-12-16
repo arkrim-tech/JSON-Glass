@@ -6,10 +6,9 @@
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { state } from '../state.js';
-import { CONFIG_PATH, saveConfig } from '../vault.js';
-import { draftErrors, fromDraft, missingFiles, moveItem, toDraft } from '../vaultconfig.js';
+import { CONFIG_PATH, openConfigFile, saveConfig } from '../vault.js';
+import { draftErrors, fromDraft, joinPatterns, missingFiles, moveItem, toDraft } from '../vaultconfig.js';
 import { confirmDialog, openModal } from '../widgets/modal.js';
-import { openFile } from '../workspace.js';
 
 /** Dialog results besides `null` (dismissed). */
 const SAVE = 'save';
@@ -29,7 +28,7 @@ export async function openVaultSettings({ addContextUrl } = {}) {
   if (addContextUrl && !draft.contexts.some((row) => row.url === addContextUrl)) draft.contexts.push({ url: addContextUrl, path: '' });
   const view = { draft, errors: [], body: h('div.vault-settings') };
   render(view);
-  // Loops only while the rows cannot be saved; each pass waits for the person.
+  // Loops only while the rows cannot be saved or are kept after all; each pass waits for the person.
   for (;;) {
     const result = await openModal({
       title: 'Vault settings',
@@ -42,7 +41,10 @@ export async function openVaultSettings({ addContextUrl } = {}) {
       ],
     });
     const changed = JSON.stringify(fromDraft(view.draft)) !== original;
-    if (result === EDIT_RAW) return editRaw(changed);
+    if (result === EDIT_RAW) {
+      if (!changed || (await confirmDiscard())) return openConfigFile();
+      continue;
+    }
     if (result !== SAVE) return;
     view.errors = draftErrors(view.draft);
     if (view.errors.length === 0 && (!changed || (await saveConfig(fromDraft(view.draft), 'Vault settings saved.')))) return;
@@ -51,15 +53,12 @@ export async function openVaultSettings({ addContextUrl } = {}) {
 }
 
 /**
- * Opens the settings file in the editor, after confirming that unsaved rows are dropped.
+ * Asks whether the dialog's unsaved rows may be dropped.
  *
- * @param {boolean} changed `true` when the dialog held changes that were not saved.
- * @returns {Promise<void>} Resolves when the file is open or the person declined.
+ * @returns {Promise<boolean>} `true` when the person agreed.
  */
-async function editRaw(changed) {
-  if (changed && !(await confirmDialog('Discard changes?', 'The changes made in the dialog are not saved yet.', { confirmLabel: 'Discard', danger: true })))
-    return;
-  await openFile(CONFIG_PATH);
+function confirmDiscard() {
+  return confirmDialog('Discard changes?', 'The changes made in the dialog are not saved yet.', { confirmLabel: 'Discard', danger: true });
 }
 
 /**
@@ -78,14 +77,14 @@ function render(view) {
     h(
       'p.section-help',
       {},
-      'Files matching a pattern are validated against the schema. Patterns are vault paths with * and ** wildcards; a pattern without / matches file names. The first matching rule wins. A $schema inside a file takes precedence.',
+      'Files matching a pattern are validated against the schema. Patterns are vault paths with * and ** wildcards; a pattern without / matches file names. Separate patterns with commas; write \\, for a comma in a name. The first matching rule wins. A $schema inside a file takes precedence.',
     ),
     rowsOrEmpty(
       view.draft.schemas.map((row, index) => schemaRow(ctx, row, index)),
       'No schema associations.',
     ),
     addButton('Add schema association', () => {
-      view.draft.schemas.push({ patterns: state.active?.path ?? '', schema: '' });
+      view.draft.schemas.push({ patterns: state.active ? joinPatterns([state.active.path]) : '', schema: '' });
       ctx.redraw();
     }),
     h('h3', {}, 'Remote contexts and schemas'),

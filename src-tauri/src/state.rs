@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use json_glass_core::analysis::VaultConfig;
 use json_glass_core::cache::Download;
@@ -26,12 +27,38 @@ pub struct VaultInfo {
     pub config_warning: Option<String>,
 }
 
-/// The open vault with its settings.
+/// The open vault with its settings and what its documents link.
+///
+/// Links and unsaved downloads belong to the vault they came from, so opening another vault
+/// drops them in the same step.
 pub struct OpenVault {
     /// File access scoped to the vault folder.
     pub vault: Vault,
     /// Schema associations and context mappings.
     pub config: VaultConfig,
+    /// Different for every opened vault; tells work that outlived its vault apart.
+    pub generation: u64,
+    /// Remote URLs each open document links, by document path, as its latest analysis reported
+    /// them. The host starts checks for no other URL.
+    linked: HashMap<String, HashSet<String>>,
+    /// Online versions fetched by a check and not saved yet, by URL.
+    pub pending: HashMap<String, Download>,
+}
+
+impl OpenVault {
+    /// Replaces the URLs the document at `path` links.
+    pub fn set_links(&mut self, path: &str, urls: HashSet<String>) {
+        if urls.is_empty() {
+            self.linked.remove(path);
+        } else {
+            self.linked.insert(path.to_owned(), urls);
+        }
+    }
+
+    /// Returns `true` when an open document links `url`.
+    pub fn is_linked(&self, url: &str) -> bool {
+        self.linked.values().any(|urls| urls.contains(url))
+    }
 }
 
 /// State shared by all commands.
@@ -45,11 +72,8 @@ pub struct AppState {
     pub recents_file: Mutex<Option<PathBuf>>,
     /// `true` while the UI holds unsaved changes; closing the window then asks first.
     pub dirty: Mutex<bool>,
-    /// Remote URLs the open vault's documents link, as analyses reported them. The host
-    /// contacts no other URL.
-    pub linked: Mutex<HashSet<String>>,
-    /// Online versions fetched by a check and not saved yet, by URL.
-    pub pending: Mutex<HashMap<String, Download>>,
+    /// Number of vaults opened so far; the source of [`OpenVault::generation`].
+    opened: AtomicU64,
 }
 
 impl AppState {
@@ -64,9 +88,9 @@ impl AppState {
         let root = vault.root().to_path_buf();
         let name =
             root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
-        *lock(&self.open) = Some(OpenVault { vault, config });
-        lock(&self.linked).clear();
-        lock(&self.pending).clear();
+        let generation = self.opened.fetch_add(1, Ordering::Relaxed);
+        *lock(&self.open) =
+            Some(OpenVault { vault, config, generation, linked: HashMap::new(), pending: HashMap::new() });
         self.remember_recent_on_disk(&root);
         Ok(VaultInfo { name, root: root.display().to_string(), open_file: None, config_warning })
     }

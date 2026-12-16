@@ -62,6 +62,7 @@ export const host = {
   deleteEntry: (path) => invoke('delete_entry', { path }),
   searchVault: (query) => invoke('search_vault', { query }),
   analyze: (path, text) => invoke('analyze', { path, text }),
+  closeDocument: (path) => invoke('close_document', { path }),
   formatText: (text, style) => invoke('format_text', { text, style }),
   vaultConfig: () => invoke('vault_config'),
   associateSchema: (path, schema) => invoke('associate_schema', { path, schema }),
